@@ -12,8 +12,12 @@ one claim, review a cited recommendation, and approve / edit / reject it.
 
 ## Scope
 One claim at a time over generated data. Decisions: COVERED, NOT_COVERED,
-NEEDS_INFO, REFER_SIU. Out of scope: real payments, document OCR, customer chat,
-real auth beyond handler name + MCP bearer tokens.
+NEEDS_INFO, REFER_SIU. Committed hardening (approved 2026-12-22): PostgreSQL +
+pgvector as system of record, transactional outbox, action-bound approvals with
+server-validated reviewer identity, SSE replay. Stretch: async LLM judge,
+Langfuse, multi-replica, Redis Streams, full VM release drill. Out of scope:
+real payments, document OCR, customer chat, production multi-tenant auth,
+cloud deployment.
 
 ## Assumptions
 - All business rules in the brief section 2 are implemented exactly; ground truth
@@ -21,6 +25,10 @@ real auth beyond handler name + MCP bearer tokens.
 - Claimant free text is untrusted (GEN-5.2); PII must never reach outputs/logs.
 - The model is optional in this base version: deterministic rules carry accuracy,
   the LLM only polishes rationale when configured.
+- Reviewer identity is a server-validated request field bound to
+  role/org/claim/limits — real auth deferred (brief 1.2).
+- `docs/architecture.md` is the canonical target design; the SQLite checkpointer,
+  local BM25 retrieval and JSONL outbox are the checkout baseline being migrated.
 
 ## Success metrics (mapped to brief 9.1)
 | Metric | Target |
