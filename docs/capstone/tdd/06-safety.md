@@ -1,6 +1,6 @@
 # TDD 06 — Privacy, guard contracts and safety evidence
 
-**Draft · R6 · Named owner, issue and Jamal approval pending.** [Ownership and shared contracts](README.md)
+**Approved by Jamal · R6 · Seat F · [Issue #10](https://github.com/incursionarmorjamal-06/claimsense/issues/10) · Named owner pending.** [Ownership and shared contracts](README.md)
 
 ## Scope and design
 

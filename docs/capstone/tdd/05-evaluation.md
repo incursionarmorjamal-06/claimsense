@@ -1,6 +1,6 @@
 # TDD 05 — Evaluation
 
-**Draft · R5 · Named owner, issue and Jamal approval pending.** [Ownership and shared contracts](README.md)
+**Approved by Jamal · R5 · Seat F · [Issue #9](https://github.com/incursionarmorjamal-06/claimsense/issues/9) · Named owner pending.** [Ownership and shared contracts](README.md)
 
 ## Scope and design
 

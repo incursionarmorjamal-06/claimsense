@@ -1,6 +1,6 @@
 # TDD 03C — MCP tools and outbox delivery
 
-**Draft · R3 · Approval pending.** [Ownership and contracts](README.md)
+**Approved by Jamal · R3 · Seat D · [Issue #6](https://github.com/incursionarmorjamal-06/claimsense/issues/6) · Named owner pending.** [Ownership and contracts](README.md)
 
 ## Tool contract
 

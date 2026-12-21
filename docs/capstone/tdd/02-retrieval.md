@@ -1,6 +1,6 @@
 # TDD 02 — Policy retrieval
 
-**Draft · R2 · Named owner, issue and Jamal approval pending.** [Ownership and shared contracts](README.md)
+**Approved by Jamal · R2 · Seat B · [Issue #3](https://github.com/incursionarmorjamal-06/claimsense/issues/3) · Named owner pending.** [Ownership and shared contracts](README.md)
 
 ## Scope and design
 

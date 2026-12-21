@@ -1,6 +1,6 @@
 # TDD 03B — Reviewer authorization and atomic commit
 
-**Draft · R3 · Approval pending.** [Ownership and contracts](README.md)
+**Approved by Jamal · R3 · Seat C · [Issue #5](https://github.com/incursionarmorjamal-06/claimsense/issues/5) · Named owner pending.** [Ownership and contracts](README.md)
 
 ## Service boundary
 

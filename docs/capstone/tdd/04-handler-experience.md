@@ -1,6 +1,6 @@
 # TDD 04 — HTTP API and replay
 
-**Draft · R4 · Approval pending.** [Ownership and contracts](README.md)
+**Approved by Jamal · R4 · Seat E · [Issue #7](https://github.com/incursionarmorjamal-06/claimsense/issues/7) · Named owner pending.** [Ownership and contracts](README.md)
 
 ## Proposed v1 transport
 

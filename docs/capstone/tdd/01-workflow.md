@@ -1,6 +1,6 @@
 # TDD 01 — Workflow and decision logic
 
-**Draft · R1 · Named owner, issue and Jamal approval pending.** [Ownership and shared contracts](README.md)
+**Approved by Jamal · R1 · Seat A · [Issue #1](https://github.com/incursionarmorjamal-06/claimsense/issues/1) · Named owner pending.** [Ownership and shared contracts](README.md)
 
 ## Scope and design
 

@@ -1,6 +1,6 @@
 # TDD 01B — Model adapter and cost controls
 
-**Draft · R1 · Approval pending.** [Ownership and contracts](README.md)
+**Approved by Jamal · R1 · Seat B · [Issue #2](https://github.com/incursionarmorjamal-06/claimsense/issues/2) · Named owner pending.** [Ownership and contracts](README.md)
 
 Expose `assess(screened_input, ranked_hits, budget) → assessment, usage`. Use an offline deterministic provider without a key and an optional OpenAI-compatible gpt-4o-mini provider. Keep the prompt ID, template revision, model, price table revision and corpus revision with each run. Delimit untrusted text, allow only supplied clause references and validate structured output against a strict schema for exclusion evidence and rationale. R1 retains decision and settlement authority.
 

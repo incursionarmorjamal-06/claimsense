@@ -1,6 +1,6 @@
 # TDD 03 — PostgreSQL and recovery
 
-**Draft · R3 · Approval pending.** [Ownership and contracts](README.md)
+**Approved by Jamal · R3 · Seat C · [Issue #4](https://github.com/incursionarmorjamal-06/claimsense/issues/4) · Named owner pending.** [Ownership and contracts](README.md)
 
 ## Storage and migration
 

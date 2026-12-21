@@ -1,6 +1,6 @@
 # TDD 07 — Packaging, operations and release
 
-**Draft · R7 · Named owner, issue and Jamal approval pending.** [Ownership and shared contracts](README.md)
+**Approved by Jamal · R7 · Seat D · [Issue #11](https://github.com/incursionarmorjamal-06/claimsense/issues/11) · Named owner pending.** [Ownership and shared contracts](README.md)
 
 ## Scope and design
 

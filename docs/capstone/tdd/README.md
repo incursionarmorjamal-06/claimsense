@@ -1,6 +1,6 @@
 # ClaimSense technical design handoff
 
-**Design checkpoint: pending.** Inputs are the [approved BRD](../templates/brief.md) and [calibration](../templates/calibration.md) at `633618f`, with the [target architecture](../../architecture.md) and its [agent](../../agent-design.mmd) and [system](../../system-design.mmd) diagrams. The runtime uses PostgreSQL for checkpoints, replay, outcomes and payout intents. Policy retrieval still uses BM25. This folder contains draft designs for the committed increment and records where the team needs a decision.
+**Design checkpoint: approved by Jamal.** Tracked as issues [#1](https://github.com/incursionarmorjamal-06/claimsense/issues/1)–[#11](https://github.com/incursionarmorjamal-06/claimsense/issues/11) on the [ClaimSense Capstone](https://github.com/users/incursionarmorjamal-06/projects/2) board under the Design checkpoint milestone. Named owners remain pending. Inputs are the [approved BRD](../templates/brief.md) and [calibration](../templates/calibration.md) at `633618f`, with the [target architecture](../../architecture.md) and its [agent](../../agent-design.mmd) and [system](../../system-design.mmd) diagrams. The runtime uses PostgreSQL for checkpoints, replay, outcomes and payout intents. Policy retrieval still uses BM25. This folder contains draft designs for the committed increment and records where the team needs a decision.
 
 ## Six parallel workstreams
 

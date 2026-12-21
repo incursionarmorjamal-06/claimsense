@@ -1,6 +1,6 @@
 # TDD 04B — Handler browser and proxy
 
-**Draft · R4 · Approval pending.** [Ownership and contracts](README.md)
+**Approved by Jamal · R4 · Seat E · [Issue #8](https://github.com/incursionarmorjamal-06/claimsense/issues/8) · Named owner pending.** [Ownership and contracts](README.md)
 
 Build the React, TypeScript and Vite client against the 04 examples. Keep transport in frontend/src/api.ts and view state in App.tsx or local components. Use typed fetch requests with the simulated reviewer, idempotency key and replay cursor. Parse SSE frames across arbitrary byte boundaries, ignore comments and apply complete events in sequence. Disable Nginx buffering for streams and set its read timeout above the heartbeat interval.
 
