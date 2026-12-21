@@ -1,0 +1,27 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: claimsense
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pytest fastapi uvicorn pydantic mcp fastmcp "langgraph>=0.2" "langgraph-checkpoint-sqlite>=2.0" httpx
+      - run: python scripts/generate_claims_data.py --seed 42 --claims 60 --out data
+      - run: python eval/build_golden_set.py
+      - run: pytest tests -q
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: claimsense/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm install
+      - run: npm run build

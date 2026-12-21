@@ -1,0 +1,33 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; background: #0f1420; color: #e6e9f0; }
+.layout { display: flex; min-height: 100vh; }
+.queue { width: 340px; border-right: 1px solid #232a3a; padding: 16px; overflow-y: auto; }
+.queue h1 { font-size: 20px; margin: 0; }
+.sub { color: #8b93a7; font-size: 12px; margin-top: 2px; }
+.claim-row { display: block; width: 100%; text-align: left; background: #171d2b; border: 1px solid #232a3a;
+  border-radius: 8px; padding: 10px 12px; margin: 8px 0; color: inherit; cursor: pointer; }
+.claim-row.active { border-color: #4f8cff; background: #1b2740; }
+.claim-row:hover { border-color: #3a4666; }
+.row-top { display: flex; justify-content: space-between; align-items: center; }
+.row-sub { color: #8b93a7; font-size: 12px; margin-top: 4px; }
+.badge { background: #26314d; color: #9db8ff; font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+.detail { flex: 1; padding: 24px 32px; max-width: 860px; }
+.muted { color: #8b93a7; font-size: 13px; }
+h2 { margin: 0 0 4px; }
+h3 { margin: 18px 0 8px; font-size: 15px; }
+.statement, .result, .approval { background: #171d2b; border: 1px solid #232a3a; border-radius: 10px; padding: 14px 16px; margin-top: 14px; }
+.result.covered { border-color: #2e7d4f; }
+.result.not_covered, .result.refer_siu { border-color: #a33; }
+.result.needs_info { border-color: #a07c2c; }
+.stream { margin-top: 14px; font-family: ui-monospace, monospace; font-size: 12px; }
+.log { padding: 2px 0; color: #9aa3b8; }
+.log.guard { color: #ffb454; }
+.log.evidence { color: #6fd3a7; }
+.log.status { color: #7ea6ff; }
+.actions { margin-top: 14px; display: flex; gap: 8px; }
+button { background: #4f8cff; color: #fff; border: 0; border-radius: 6px; padding: 8px 16px; cursor: pointer; font-size: 14px; }
+button.ghost { background: #26314d; }
+button.danger { background: #a33; }
+button:disabled { opacity: .5; cursor: default; }
+.approval pre { background: #0d1119; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; }
+.error { color: #ff8080; }

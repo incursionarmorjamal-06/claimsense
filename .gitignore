@@ -1,0 +1,13 @@
+data/
+.env
+checkpoints*.sqlite
+checkpoints*.sqlite-shm
+checkpoints*.sqlite-wal
+__pycache__/
+*.pyc
+node_modules/
+web/dist/
+web/*.tsbuildinfo
+eval/reports/*.json
+!eval/reports/.gitkeep
+.DS_Store

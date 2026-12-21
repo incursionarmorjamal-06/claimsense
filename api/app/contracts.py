@@ -1,0 +1,73 @@
+"""Shared contracts for ClaimSense. Frozen interface - changes need team agreement."""
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Decision = Literal["COVERED", "NOT_COVERED", "NEEDS_INFO", "REFER_SIU"]
+FraudIndicator = Literal["a", "b", "c"]
+
+
+class ClauseHit(BaseModel):
+    clause_id: str            # e.g. "MOTOR-4.2"
+    title: str
+    text: str
+    score: float
+
+
+def search_clauses(query: str, product: str | None = None, k: int = 5) -> list[ClauseHit]:
+    """Implemented by api/app/retrieval. Kept here as the contract signature."""
+    raise NotImplementedError
+
+
+class TriageResult(BaseModel):
+    claim_id: str
+    decision: Decision
+    payout_amount: int        # INR; 0 unless COVERED
+    primary_clause: str
+    cited_clauses: list[str]  # must all have been retrieved
+    missing_documents: list[str] = []
+    fraud_indicators: list[FraudIndicator] = []
+    rationale: str            # plain English, no PII
+    status: Literal["awaiting_approval", "recorded", "rejected", "referred", "info_requested", "halted"]
+    stop_reason: str | None = None
+    thread_id: str
+    tokens: int
+    cost_usd: float
+    latency_ms: int
+
+
+class ApprovalIn(BaseModel):
+    approve: bool
+    reviewer: str
+    note: str = ""
+    payout_override: int | None = None   # an edit; must come with a note
+
+
+class GuardResult(BaseModel):
+    allowed: bool
+    text: str                 # redacted or cleaned text
+    codes: list[str]          # e.g. ["pii_redacted", "injection_flagged"]
+
+
+class ClaimSummary(BaseModel):
+    claim_id: str
+    product: str
+    claim_type: str
+    claimed_amount: int
+    incident_date: str
+    reported_date: str
+    status: str
+
+
+class ClaimDetail(ClaimSummary):
+    policy_number: str
+    customer_id: str
+    documents_received: list[str] = []
+    claimant_statement: str = ""        # redacted before it leaves the API
+    vehicle: dict | None = None
+    estimate: dict | None = None
+    items: list[dict] = []
+    trip: dict | None = None
+    policy: dict | None = None

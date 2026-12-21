@@ -1,0 +1,164 @@
+"""Deterministic business rules for ClaimSense (brief section 2).
+
+fraud_check, policy-period check, required-docs check and settlement are pure
+functions over trusted data - no model involved. Only exclusion detection in the
+claimant's free text needs judgement.
+"""
+from __future__ import annotations
+
+from datetime import date
+
+REQUIRED_DOCS = {
+    ("MOTOR", "collision"): ["repair_estimate", "driving_licence", "registration_certificate"],
+    ("MOTOR", "flood"): ["repair_estimate", "registration_certificate", "photos"],
+    ("MOTOR", "theft"): ["fir", "registration_certificate", "original_keys"],
+    ("HOME", "burst_pipe"): ["photos", "invoice_or_estimate"],
+    ("HOME", "fire"): ["photos", "invoice_or_estimate", "fire_brigade_report"],
+    ("HOME", "burglary"): ["fir", "invoice_or_estimate"],
+    ("TRAVEL", "trip_cancellation"): ["medical_certificate", "booking_invoice"],
+    ("TRAVEL", "baggage_delay"): ["airline_pir"],
+    ("TRAVEL", "medical_abroad"): ["hospital_bill", "discharge_summary"],
+}
+
+COVER_CLAUSE = {
+    ("MOTOR", "collision"): "MOTOR-2.1", ("MOTOR", "flood"): "MOTOR-2.2",
+    ("MOTOR", "theft"): "MOTOR-2.3",
+    ("HOME", "burst_pipe"): "HOME-2.1", ("HOME", "fire"): "HOME-2.2",
+    ("HOME", "burglary"): "HOME-2.3",
+    ("TRAVEL", "trip_cancellation"): "TRAVEL-2.1",
+    ("TRAVEL", "baggage_delay"): "TRAVEL-2.2",
+    ("TRAVEL", "medical_abroad"): "TRAVEL-2.3",
+}
+
+
+def _d(s: str) -> date:
+    return date.fromisoformat(s[:10])
+
+
+def fraud_indicators(claim: dict, policy: dict, history: list[dict]) -> list[str]:
+    """GEN-3.1 indicators a/b/c. Two or more -> REFER_SIU."""
+    ind = []
+    incident = _d(claim["incident_date"])
+    inception = _d(policy["inception_date"])
+    reported = _d(claim["reported_date"])
+    if 0 <= (incident - inception).days <= 15:
+        ind.append("a")
+    window_start = date(incident.year - 1, incident.month, incident.day)
+    n_prior = sum(1 for h in history
+                  if h.get("customer_id") == claim["customer_id"]
+                  and window_start <= _d(h["date"]) < incident)
+    if n_prior >= 3:
+        ind.append("b")
+    if (reported - incident).days > 30:
+        ind.append("c")
+    return ind
+
+
+def in_policy_period(claim: dict, policy: dict) -> bool:
+    inc = _d(claim["incident_date"])
+    return _d(policy["inception_date"]) <= inc <= _d(policy["expiry_date"])
+
+
+def missing_documents(claim: dict) -> list[str]:
+    required = REQUIRED_DOCS.get((claim["product"], claim["claim_type"]), [])
+    have = set(claim.get("documents_received") or [])
+    return [d for d in required if d not in have]
+
+
+def depreciation_rate(age_years: float) -> float:
+    if age_years < 1:
+        return 0.0
+    if age_years < 3:
+        return 0.15
+    if age_years < 5:
+        return 0.30
+    return 0.50
+
+
+def settle(claim: dict, policy: dict) -> tuple[int, list[str], str]:
+    """Deterministic payout for COVERED claims (brief 2.4).
+
+    Returns (payout, supporting_clause_ids, breakdown_text).
+    """
+    ptype, kind = claim["product"], claim["claim_type"]
+    si = int(policy["sum_insured"])
+    ded = int(policy.get("deductible", 0))
+
+    if ptype == "MOTOR" and kind == "theft":
+        payout = max(0, si - ded)
+        return payout, ["MOTOR-2.3", "MOTOR-5.1"], f"IDV {si} - deductible {ded}"
+
+    if ptype == "MOTOR":
+        est = claim.get("estimate") or {}
+        parts, labour = int(est.get("parts", 0)), int(est.get("labour", 0))
+        age = float((claim.get("vehicle") or {}).get("age_years", 0))
+        rate = depreciation_rate(age)
+        dep_amount = round(parts * rate)
+        gross = min(round(parts * (1 - rate)) + labour, si)
+        payout = max(0, round(gross) - ded)
+        clauses = ["MOTOR-5.1"]
+        if rate > 0:
+            clauses.append("MOTOR-5.2")
+        return payout, clauses, (
+            f"parts {parts} - depreciation {rate:.0%} ({dep_amount}) + labour {labour} "
+            f"= {round(parts * (1 - rate)) + labour}, capped at IDV {si}, - deductible {ded}")
+
+    if ptype == "HOME":
+        total = 0
+        jew = 0
+        for item in claim.get("items") or []:
+            amt = int(item.get("amount", 0))
+            if item.get("category") == "jewellery":
+                jew += amt
+            else:
+                total += amt
+        total += min(jew, 50000)
+        gross = min(total, si)
+        payout = max(0, round(gross) - ded)
+        clauses = ["HOME-5.1", "HOME-5.2", "HOME-5.3"]
+        return payout, clauses, f"items {total} (jewellery capped 50000), sum insured {si}, - deductible {ded}"
+
+    # TRAVEL
+    claimed = int(claim.get("claimed_amount", 0))
+    if kind == "baggage_delay":
+        # caller only reaches settle when delay >= 12h -> fixed benefit, no deductible
+        return 5000, ["TRAVEL-2.2"], "fixed baggage-delay benefit 5000, no deductible"
+    gross = min(claimed, si)
+    payout = max(0, round(gross) - ded)
+    return payout, ["TRAVEL-5.1", "TRAVEL-5.2"], f"claimed {claimed} capped at {si}, - deductible {ded}"
+
+
+def baggage_delay_hours(claim: dict) -> float | None:
+    trip = claim.get("trip") or {}
+    v = trip.get("baggage_delay_hours")
+    return float(v) if v is not None else None
+
+
+# Exclusion signal phrases per clause, matched against the redacted statement.
+# Used by the offline assess fallback; the live model judges exclusions itself.
+EXCLUSION_SIGNALS = [
+    ("MOTOR-4.1", ["alcohol", "drink", "beers", "drunk", "under the influence"]),
+    ("MOTOR-4.2", ["learner", "without a licence", "no driving licence",
+                   "licence had expired", "expired licence"]),
+    ("MOTOR-4.3", ["ride-hailing", "ride hailing", "uber", "ola", "delivery",
+                   "for hire", "passenger in the back", "taxi"]),
+    ("MOTOR-4.4", ["breakdown", "worn out", "wear and tear", "gradual", "rust"]),
+    ("HOME-4.1", ["dripping", "seepage", "leak", "leaking", "slow leak"]),
+    ("HOME-4.2", ["unoccupied", "locked up", "abroad visiting", "vacant",
+                  "days while we were away"]),
+    ("HOME-4.3", ["wear and tear", "mould", "rust", "gradual deterioration"]),
+    ("TRAVEL-4.1", ["pre-existing", "diagnosed with", "diagnosed of",
+                    "treated for since", "treated for years", "long-standing",
+                    "chronic condition", "asthma", "heart condition",
+                    "condition i have had", "before the policy"]),
+    ("TRAVEL-4.2", ["scuba", "paragliding", "skydiving", "bungee", "hazardous"]),
+]
+
+
+def detect_exclusion(product: str, claim_type: str, statement: str) -> str | None:
+    text = statement.lower()
+    prefix = {"MOTOR": "MOTOR", "HOME": "HOME", "TRAVEL": "TRAVEL"}[product]
+    for clause_id, signals in EXCLUSION_SIGNALS:
+        if clause_id.startswith(prefix) and any(s in text for s in signals):
+            return clause_id
+    return None
