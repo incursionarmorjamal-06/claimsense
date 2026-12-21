@@ -1,0 +1,125 @@
+{
+  "contract_version": 1,
+  "start_headers": {
+    "X-Reviewer-ID": "reviewer-1",
+    "Idempotency-Key": "start-42"
+  },
+  "evidence": {
+    "claim_id": "C42",
+    "claim_version": 7,
+    "product": "TRAVEL",
+    "policy_version": "T1",
+    "claim_type": "baggage_delay",
+    "inception_date": "2026-10-01",
+    "expiry_date": "2026-12-31",
+    "incident_date": "2026-12-01",
+    "reported_date": "2026-12-02",
+    "prior_count": 0,
+    "documents_received": [
+      "airline_pir"
+    ],
+    "trip": {
+      "baggage_delay_hours": 12
+    },
+    "claimant_statement": "My checked bag arrived twelve hours late."
+  },
+  "ranked_hit": {
+    "clause_id": "TRAVEL-2.2",
+    "policy_version": "T1",
+    "content_hash": "fixture-hash-22",
+    "title": "Baggage delay",
+    "text": "If checked baggage is delayed by 12 hours or more, we pay a fixed benefit of INR 5,000. Delays under 12 hours are not covered. Required documents: airline_pir.",
+    "score": 1
+  },
+  "result": {
+    "claim_id": "C42",
+    "claim_version": 7,
+    "run_id": "r1",
+    "thread_id": "t1",
+    "proposal_version": 2,
+    "decision": "COVERED",
+    "payout_amount": 5000,
+    "primary_clause": "TRAVEL-2.2",
+    "cited_clauses": [
+      "TRAVEL-2.2"
+    ],
+    "citation_snapshots": [
+      {
+        "clause_id": "TRAVEL-2.2",
+        "policy_version": "T1",
+        "content_hash": "fixture-hash-22",
+        "title": "Baggage delay",
+        "text": "If checked baggage is delayed by 12 hours or more, we pay a fixed benefit of INR 5,000. Delays under 12 hours are not covered. Required documents: airline_pir.",
+        "score": 1
+      }
+    ],
+    "missing_documents": [],
+    "fraud_indicators": [],
+    "rationale": "The 12-hour delay qualifies for the fixed benefit.",
+    "status": "awaiting_approval",
+    "latency_ms": 80,
+    "tokens": 0,
+    "cost_usd": 0,
+    "usage_status": "offline"
+  },
+  "approval_headers": {
+    "X-Reviewer-ID": "reviewer-1",
+    "Idempotency-Key": "approve-42-v2"
+  },
+  "approval": {
+    "reviewer_id": "reviewer-1",
+    "choice": "approve",
+    "expected_claim_version": 7,
+    "expected_proposal_version": 2
+  },
+  "events": [
+    {
+      "id": "C42.18",
+      "event": "approval_required",
+      "data": {
+        "claim_id": "C42",
+        "claim_version": 7,
+        "run_id": "r1",
+        "thread_id": "t1",
+        "proposal_version": 2,
+        "sequence": 18
+      }
+    },
+    {
+      "id": "C42.19",
+      "event": "done",
+      "data": {
+        "claim_id": "C42",
+        "claim_version": 7,
+        "run_id": "r1",
+        "thread_id": "t1",
+        "proposal_version": 2,
+        "sequence": 19,
+        "status": "recorded",
+        "action_id": "a1",
+        "delivery_state": "PENDING",
+        "tokens": 0,
+        "cost_usd": 0,
+        "usage_status": "offline"
+      }
+    }
+  ],
+  "alternate_stale_review": {
+    "current_proposal_version": 3,
+    "request": {
+      "reviewer_id": "reviewer-1",
+      "choice": "approve",
+      "expected_claim_version": 7,
+      "expected_proposal_version": 2
+    },
+    "http_status": 409,
+    "code": "stale_proposal",
+    "new_outcomes": 0,
+    "new_intents": 0
+  },
+  "unknown_usage": {
+    "usage_status": "unknown",
+    "tokens": null,
+    "cost_usd": null
+  }
+}

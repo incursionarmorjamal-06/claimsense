@@ -1,34 +1,54 @@
 services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: claimsense
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-claimsense-local}
+      POSTGRES_DB: claimsense
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "claimsense", "-d", "claimsense"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
   claims-mcp:
     build: ./mcp_server
     environment:
       DATA_DIR: /data
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://claimsense:${POSTGRES_PASSWORD:-claimsense-local}@postgres:5432/claimsense}
       MCP_READ_TOKEN: ${MCP_READ_TOKEN:-dev-read-token}
       MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:-dev-decide-token}
       MCP_PORT: "8001"
     volumes:
-      - ./data:/data
-    ports:
-      - "8001:8001"
+      - ./data:/data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   api:
-    build: ./api
+    build:
+      context: .
+      dockerfile: api/Dockerfile
     environment:
       DATA_DIR: /data
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://claimsense:${POSTGRES_PASSWORD:-claimsense-local}@postgres:5432/claimsense}
       MCP_URL: http://claims-mcp:8001/mcp
       MCP_READ_TOKEN: ${MCP_READ_TOKEN:-dev-read-token}
       MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:-dev-decide-token}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
-      CHECKPOINT_DB: /checkpoints/checkpoints.sqlite
       MAX_COST_USD_PER_CLAIM: ${MAX_COST_USD_PER_CLAIM:-0.02}
     volumes:
-      - ./data:/data
-      - checkpoints:/checkpoints
+      - ./data:/data:ro
     ports:
       - "8000:8000"
     depends_on:
-      - claims-mcp
+      postgres:
+        condition: service_healthy
+      claims-mcp:
+        condition: service_started
 
   frontend:
     build: ./frontend
@@ -38,4 +58,4 @@ services:
       - api
 
 volumes:
-  checkpoints:
+  postgres-data:

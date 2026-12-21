@@ -1,18 +1,21 @@
 """claims-mcp: read/write tools over DATA_DIR for the ClaimSense copilot.
 
 Scopes (bearer tokens, least privilege):
-  read token   -> claims:read, policies:read, claims:write
-  decide token -> claims:decide, payments:write   (held only by the agent's act node)
+  read token   -> claims:read, policies:read
+  decide token -> claims:decide   (held only by the agent's act node)
 
-Writes are appended to data/outbox/*.jsonl and are idempotent on idempotency_key.
+Approved decisions and simulated payout intents commit together in PostgreSQL.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
-import time
 from contextvars import ContextVar
 from pathlib import Path
+
+import psycopg
+from psycopg.types.json import Jsonb
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -23,12 +26,14 @@ from starlette.responses import JSONResponse
 DATA_DIR = Path(os.environ.get("DATA_DIR", "./data")).resolve()
 MCP_READ_TOKEN = os.environ.get("MCP_READ_TOKEN", "dev-read-token")
 MCP_DECIDE_TOKEN = os.environ.get("MCP_DECIDE_TOKEN", "dev-decide-token")
+if MCP_READ_TOKEN == MCP_DECIDE_TOKEN:
+    raise ValueError("MCP tokens must differ")
 MCP_PORT = int(os.environ.get("MCP_PORT", "8001"))
 
 # token -> scopes
 TOKENS: dict[str, set[str]] = {
-    MCP_READ_TOKEN: {"claims:read", "policies:read", "claims:write"},
-    MCP_DECIDE_TOKEN: {"claims:decide", "payments:write"},
+    MCP_READ_TOKEN: {"claims:read", "policies:read"},
+    MCP_DECIDE_TOKEN: {"claims:decide"},
 }
 
 _scopes: ContextVar[set[str]] = ContextVar("mcp_scopes", default=set())
@@ -39,7 +44,7 @@ class TokenAuthMiddleware(BaseHTTPMiddleware):
         if request.url.path in ("/health",):
             return await call_next(request)
         auth = request.headers.get("authorization", "")
-        token = auth.removeprefix("Bearer ").strip()
+        token = auth[7:].strip() if auth.startswith("Bearer ") else ""
         scopes = TOKENS.get(token)
         if scopes is None:
             return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -74,24 +79,8 @@ def _find(rows: list[dict], key: str, value: str) -> dict:
     raise ToolError(f"not found: {key}={value}")
 
 
-def _outbox_write(kind: str, record: dict) -> dict:
-    """Append one record to outbox/{kind}.jsonl; idempotent on idempotency_key."""
-    key = record.get("idempotency_key")
-    path = DATA_DIR / "outbox" / f"{kind}.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = []
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                existing.append(json.loads(line))
-    if key:
-        for row in existing:
-            if row.get("idempotency_key") == key:
-                return {"written": False, "duplicate": True, "record": row}
-    record = {**record, "kind": kind, "written_at": time.time()}
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record) + "\n")
-    return {"written": True, "duplicate": False, "record": record}
+def _version(row: dict) -> str:
+    return hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
 
 
 # ----------------------------- read tools -----------------------------
@@ -113,14 +102,21 @@ def list_open_claims() -> list[dict]:
 def get_claim(claim_id: str) -> dict:
     """One claim including the untrusted claimant_statement."""
     _require("claims:read")
-    return _find(_load("claims.json"), "claim_id", claim_id)
+    row = _find(_load("claims.json"), "claim_id", claim_id)
+    return {**row, "claim_version": _version(row)}
 
 
 @mcp.tool
 def get_policy(policy_number: str) -> dict:
     """Policy period, sum insured and deductible."""
     _require("policies:read")
-    return _find(_load("policies.json"), "policy_number", policy_number)
+    row = _find(_load("policies.json"), "policy_number", policy_number)
+    root = DATA_DIR / "policy_wordings"
+    text = (root / f"{row['product']}.md").read_bytes() + b"\0" + (root / "GENERAL.md").read_bytes()
+    current_version = hashlib.sha256(text).hexdigest()
+    if row.get("policy_version", current_version) != current_version:
+        raise ToolError("policy_wording_unavailable")
+    return {**row, "policy_version": current_version}
 
 
 @mcp.tool
@@ -136,39 +132,52 @@ def get_claim_history(customer_id: str, before_date: str) -> list[dict]:
 @mcp.tool
 def request_documents(claim_id: str, documents: list[str], idempotency_key: str) -> dict:
     """NEEDS_INFO outcome: request missing documents."""
-    _require("claims:write")
-    return _outbox_write("document_requests", {
-        "claim_id": claim_id, "documents": documents,
-        "idempotency_key": idempotency_key})
+    raise ToolError("policy_disabled")
 
 
 @mcp.tool
 def refer_to_siu(claim_id: str, indicators: list[str], idempotency_key: str) -> dict:
-    """REFER_SIU outcome."""
-    _require("claims:write")
-    return _outbox_write("siu_referrals", {
-        "claim_id": claim_id, "indicators": indicators,
-        "idempotency_key": idempotency_key})
+    """SIU writes are disabled pending approval policy."""
+    raise ToolError("policy_disabled")
 
 
 @mcp.tool
-def record_decision(claim_id: str, decision: str, primary_clause: str,
-                     payout_amount: int, approved_by: str, idempotency_key: str) -> dict:
-    """Record the handler-approved decision. Requires claims:decide."""
+def record_decision(claim_id: str, claim_version: str, decision: str, primary_clause: str,
+                    payout_amount: int, approved_by: str, idempotency_key: str) -> dict:
+    """Atomically record a decision and any simulated payout intent."""
     _require("claims:decide")
-    return _outbox_write("decisions", {
-        "claim_id": claim_id, "decision": decision, "primary_clause": primary_clause,
-        "payout_amount": payout_amount, "approved_by": approved_by,
-        "idempotency_key": idempotency_key})
+    if (decision not in ("COVERED", "NOT_COVERED") or payout_amount < 0
+            or (decision == "NOT_COVERED" and payout_amount) or not idempotency_key):
+        raise ToolError("invalid_decision")
+    claim = _find(_load("claims.json"), "claim_id", claim_id)
+    if _version(claim) != claim_version:
+        raise ToolError("stale_claim")
+    payload = {"claim_id": claim_id, "claim_version": claim_version, "decision": decision,
+               "primary_clause": primary_clause, "payout_amount": payout_amount,
+               "approved_by": approved_by}
+    with psycopg.connect(os.environ["DATABASE_URL"]) as db:
+        inserted = db.execute(
+            """INSERT INTO outcomes (action_id, claim_id, claim_version, payload)
+               VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING action_id""",
+            (idempotency_key, claim_id, claim_version, Jsonb(payload))).fetchone()
+        if not inserted:
+            previous = db.execute("SELECT payload FROM outcomes WHERE action_id=%s",
+                                  (idempotency_key,)).fetchone()
+            if previous is None:
+                raise ToolError("outcome_already_recorded")
+            if previous[0] != payload:
+                raise ToolError("idempotency_conflict")
+            return {"action_id": idempotency_key, "duplicate": True}
+        if payout_amount:
+            db.execute("INSERT INTO payout_intents VALUES (%s,%s,'PENDING')",
+                       (idempotency_key, payout_amount))
+    return {"action_id": idempotency_key, "duplicate": False}
 
 
 @mcp.tool
 def issue_payout(claim_id: str, amount: int, approved_by: str, idempotency_key: str) -> dict:
-    """Issue the approved payout. Requires payments:write."""
-    _require("payments:write")
-    return _outbox_write("payouts", {
-        "claim_id": claim_id, "amount": amount, "approved_by": approved_by,
-        "currency": "INR", "idempotency_key": idempotency_key})
+    """Payouts are recorded as intents by the decision transaction."""
+    raise ToolError("direct_payout_disabled")
 
 
 def health_app():

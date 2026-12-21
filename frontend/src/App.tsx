@@ -16,6 +16,7 @@ export default function App() {
   const [result, setResult] = useState<TriageResult | null>(null);
   const [approval, setApproval] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const requestKey = useRef("");
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -40,7 +41,7 @@ export default function App() {
         setResult(ev.data as unknown as TriageResult);
         break;
       case "approval_required":
-        setApproval(ev.data);
+        setApproval({ ...ev.data, cursor: ev.id });
         setPhase("awaiting_approval");
         break;
       case "done":
@@ -54,6 +55,7 @@ export default function App() {
   }, [push]);
 
   const openClaim = async (id: string) => {
+    abortRef.current?.abort();
     setSelected(await getClaim(id));
     setResult(null); setApproval(null); setLog([]); setPhase("idle"); setError(null);
   };
@@ -64,20 +66,26 @@ export default function App() {
     const ac = new AbortController();
     abortRef.current = ac;
     setPhase("running"); setResult(null); setApproval(null); setLog([]); setError(null);
-    startTriage(selected.claim_id, handleEvent, ac.signal)
+    requestKey.current = crypto.randomUUID();
+    startTriage(selected.claim_id, requestKey.current, handleEvent, ac.signal)
       .catch((e) => { if (e.name !== "AbortError") { setError(String(e)); setPhase("error"); } });
   };
 
   const decide = (approve: boolean, override?: number | null) => {
-    if (!approval) return;
+    if (!approval || !selected) return;
     const reviewer = window.prompt("Reviewer name", "handler") ?? "handler";
     const note = approve ? (override != null ? window.prompt("Edit note (required)", "") ?? "" : "") :
       window.prompt("Rejection reason", "") ?? "";
     if (override != null && !note) { setError("An edited payout requires a note."); return; }
     setPhase("running");
-    submitApproval(approval.thread_id as string,
-      { approve, reviewer, note, payout_override: override ?? null }, handleEvent)
-      .catch((e) => { setError(String(e)); setPhase("error"); });
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    submitApproval(approval.thread_id as string, selected.claim_id, requestKey.current,
+      { approve, reviewer, proposal_version: String(approval.proposal_version),
+        claim_version: String(approval.claim_version),
+        note, payout_override: override ?? null }, handleEvent, ac.signal, String(approval.cursor))
+      .catch((e) => { if (e.name !== "AbortError") { setError(String(e)); setPhase("error"); } });
   };
 
   const ageDays = (d: string) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));

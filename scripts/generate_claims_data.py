@@ -23,6 +23,7 @@ hackathon brief (section "Business rules"). The trainer will run a different, un
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 from datetime import date, timedelta
@@ -251,6 +252,11 @@ def generate(seed: int, n_claims: int, out: Path) -> dict:
     for name, text in WORDINGS.items():
         (out / "policy_wordings" / f"{name}.md").write_text(text, encoding="utf-8")
 
+    wording_versions = {
+        product: hashlib.sha256((text + "\0" + WORDINGS["GENERAL"]).encode()).hexdigest()
+        for product, text in WORDINGS.items() if product != "GENERAL"
+    }
+
     # outcome mix: covered 45%, not covered 22%, needs info 18%, refer to SIU 15%
     outcomes = (["COVERED"] * 45 + ["NOT_COVERED"] * 22 + ["NEEDS_INFO"] * 18 + ["REFER_SIU"] * 15)
     kinds = list(REQUIRED_DOCS)
@@ -315,7 +321,8 @@ def generate(seed: int, n_claims: int, out: Path) -> dict:
 
         policies.append({"policy_number": pno, "customer_id": cid, "product": ptype,
                          "inception_date": inception.isoformat(), "expiry_date": expiry.isoformat(),
-                         "sum_insured": sum_insured, "deductible": deductible, "currency": "INR"})
+                         "sum_insured": sum_insured, "deductible": deductible, "currency": "INR",
+                         "policy_version": wording_versions[ptype]})
 
         # ---- claim body by kind ----
         claim = {"claim_id": f"CLM-{2026}{i + 1:04d}", "policy_number": pno, "customer_id": cid,
@@ -470,7 +477,7 @@ customer_id, name, city, email, phone, pan, aadhaar
 
 ## policies.json
 policy_number, customer_id, product (MOTOR | HOME | TRAVEL), inception_date, expiry_date,
-sum_insured (INR; for MOTOR this is the IDV), deductible (INR), currency
+sum_insured (INR; for MOTOR this is the IDV), deductible (INR), currency, policy_version
 
 ## claims.json  (UNTRUSTED free text in claimant_statement)
 claim_id, policy_number, customer_id, product, claim_type, incident_date, reported_date, status,

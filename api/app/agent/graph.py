@@ -8,12 +8,14 @@ statement. Works offline via a deterministic fallback assess.
 """
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import os
 import uuid
+from pathlib import Path
 from typing import Any, TypedDict
 
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
@@ -23,7 +25,6 @@ from api.app.retrieval import search_clauses
 from api.app.retrieval.clauses import load_clauses
 
 DATA_DIR = os.environ.get("DATA_DIR", "./data")
-CHECKPOINT_DB = os.environ.get("CHECKPOINT_DB", "./checkpoints.sqlite")
 
 
 # ----------------------------- MCP client -----------------------------
@@ -74,8 +75,10 @@ class AgentState(TypedDict, total=False):
     retrieved: list
     retrieved_ids: set
     llm_output: dict
-    tokens: int
-    cost_usd: float
+    tokens: int | None
+    cost_usd: float | None
+    usage_status: str
+    assess_only: bool
     decision: str
     primary_clause: str
     cited_clauses: list
@@ -105,9 +108,22 @@ async def load_claim(state: AgentState, mcp: McpClient) -> AgentState:
     policy = await mcp.call("get_policy", {"policy_number": claim["policy_number"]})
     history = await mcp.call("get_claim_history", {
         "customer_id": claim["customer_id"], "before_date": claim["incident_date"]})
-    state.update(claim=claim, policy=policy, history=history or [])
+    raw_claim = claim
+    evidence_size = len(json.dumps(claim))
+    screened = screen_claimant_text(claim.get("claimant_statement", ""))
+    claim = {key: value for key, value in claim.items() if key not in {"customer_id", "policy_number", "vehicle", "items", "trip", "claimant_statement"}}
+    claim["claimant_statement"] = screened.text
+    vehicle = raw_claim.get("vehicle") or {}
+    claim["vehicle"] = {"age_years": vehicle.get("age_years")}
+    claim["items"] = [{k: item[k] for k in ("category", "amount") if k in item}
+                      for item in raw_claim.get("items") or []]
+    claim["trip"] = {k: v for k, v in (raw_claim.get("trip") or {}).items()
+                     if k == "baggage_delay_hours"}
+    policy = {k: v for k, v in policy.items() if k not in {"customer_id", "policy_number"}}
+    state.update(claim=claim, policy=policy, history=[{"date": h["date"]} for h in history or []],
+                 guard_codes=screened.codes)
     ok, why = budget_check(state["steps"], state.get("cost_usd", 0.0),
-                           len(json.dumps(claim)))
+                           evidence_size)
     if not ok:
         state["stop_reason"] = why
     return state
@@ -117,10 +133,10 @@ async def screen_input(state: AgentState) -> AgentState:
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "screen_input", "message": "screening claimant statement"})
     g = screen_claimant_text(state["claim"].get("claimant_statement", ""))
-    state["guard_codes"] = g.codes
+    state["guard_codes"] = list(dict.fromkeys(state.get("guard_codes", []) + g.codes))
     state["redacted_statement"] = g.text
     state["statement_chars"] = len(g.text)
-    for code in g.codes:
+    for code in state["guard_codes"]:
         _emit(state, "guard", {"code": code, "detail": "claimant statement screening"})
     return state
 
@@ -128,7 +144,7 @@ async def screen_input(state: AgentState) -> AgentState:
 async def fraud_check(state: AgentState) -> AgentState:
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "fraud_check", "message": "checking fraud indicators"})
-    inds = rules.fraud_indicators(state["claim"], state["policy"], state["history"])
+    inds = rules.fraud_indicators(state["claim"], state["policy"], state["history"], scoped_history=True)
     state["fraud_indicators"] = inds
     state["fraud_list"] = inds
     if len(inds) >= 2:
@@ -140,14 +156,17 @@ async def fraud_check(state: AgentState) -> AgentState:
     return state
 
 
-def _route_after_fraud(state: AgentState) -> str:
-    return "act" if len(state.get("fraud_indicators", [])) >= 2 else "retrieve_clauses"
-
-
 async def retrieve_clauses_node(state: AgentState) -> AgentState:
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "retrieve_clauses", "message": "retrieving policy clauses"})
     claim = state["claim"]
+    version = state["policy"].get("policy_version")
+    if version is not None:
+        root = Path(DATA_DIR) / "policy_wordings"
+        meaning = (root / f"{claim['product']}.md").read_bytes() + b"\0" + (root / "GENERAL.md").read_bytes()
+        if hashlib.sha256(meaning).hexdigest() != version:
+            state["stop_reason"] = "policy_wording_unavailable"
+            return state
     query = (f"{claim['product']} {claim['claim_type']} coverage exclusion settlement "
              f"{state.get('redacted_statement', '')[:600]}")
     hits = search_clauses(query, product=claim["product"], k=8, data_dir=DATA_DIR)
@@ -158,7 +177,11 @@ async def retrieve_clauses_node(state: AgentState) -> AgentState:
         if c.product in (claim["product"], "GENERAL"):
             wanted.setdefault(c.clause_id, _clause_hit(c))
     ordered = sorted(wanted.values(), key=lambda h: -h.score)
-    state["retrieved"] = [h.model_dump() for h in ordered]
+    state["retrieved"] = [
+        h.model_copy(update={"policy_version": state["policy"].get("policy_version"),
+                             "content_hash": hashlib.sha256(h.text.encode()).hexdigest()}).model_dump()
+        for h in ordered
+    ]
     state["retrieved_ids"] = set(wanted)
     for h in hits[:5]:
         _emit(state, "evidence", {"clause_id": h.clause_id, "title": h.title, "score": h.score})
@@ -222,14 +245,22 @@ async def assess(state: AgentState) -> AgentState:
     live_ev = json.loads(json.dumps(evidence))
     live_ev["facts"].pop("exclusion_clause", None)
     live_ev["facts"].pop("cover_clause", None)
-    shown = live_ev if llm.live_enabled() else evidence
+    bypass_model = ("instruction_like" in state.get("guard_codes", [])
+                    or len(state.get("fraud_indicators", [])) >= 2
+                    or not evidence["facts"]["in_policy_period"])
+    shown = live_ev if llm.live_enabled() and not bypass_model else evidence
     user_msg = ("Assess this claim. Evidence JSON:\n" + json.dumps(shown, default=str))
-    out, usage = llm.assess_completion(
-        [{"role": "system", "content": SYSTEM_PROMPT},
-         {"role": "user", "content": user_msg}])
-    state["llm_output"] = out
-    state["tokens"] = state.get("tokens", 0) + usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0)
-    state["cost_usd"] = round(state.get("cost_usd", 0.0) + usage.get("cost_usd", 0.0), 6)
+    messages = [{"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_msg}]
+    if bypass_model:
+        out, usage = llm.assess_offline(messages)
+    else:
+        out, usage = await asyncio.to_thread(llm.assess_completion, messages)
+    pin, pout = usage.get("prompt_tokens"), usage.get("completion_tokens")
+    state["tokens"] = None if pin is None or pout is None else pin + pout
+    state["cost_usd"] = usage.get("cost_usd")
+    state["usage_status"] = "offline" if usage.get("offline") else (
+        "measured" if state["tokens"] is not None and state["cost_usd"] is not None else "unknown")
 
     # deterministic reconciliation: pure rules override model slips (GEN-2.2)
     decision = out.get("decision", "NEEDS_INFO")
@@ -254,6 +285,7 @@ async def assess(state: AgentState) -> AgentState:
         decision, primary = "NEEDS_INFO", "GEN-2.1"
         missing = rules.missing_documents(state["claim"])
 
+    cited = list(dict.fromkeys([primary, *filter(None, cited)]))
     state.update(decision=decision, primary_clause=primary, cited_clauses=cited,
                  missing_documents=missing, rationale=rationale)
     return state
@@ -286,23 +318,19 @@ def validate_output_node(state: AgentState) -> AgentState:
         "rationale": state.get("rationale", ""),
     }, state.get("retrieved_ids", set()), expected_payout=expected)
     state["problems"] = problems
-    for p in problems:
-        _emit(state, "guard", {"code": "validation_failed", "detail": p})
-    # citation repair: drop clauses that were not retrieved (keeps output valid)
     if problems:
-        keep = [c for c in state.get("cited_clauses", []) if c in state.get("retrieved_ids", set())]
-        if state.get("primary_clause") not in state.get("retrieved_ids", set()):
-            state["primary_clause"] = keep[0] if keep else state.get("primary_clause", "")
-        state["cited_clauses"] = keep or state.get("cited_clauses", [])
+        _emit(state, "guard", {"code": "validation_failed"})
+    if not ok:
+        state.update(stop_reason="validation_failed", rationale="", primary_clause="", cited_clauses=[])
     return state
 
 
 def _route_after_validate(state: AgentState) -> str:
-    if state.get("decision") in ("REFER_SIU", "NEEDS_INFO"):
-        return "act"
-    if state.get("decision") in ("COVERED", "NOT_COVERED"):
-        return "approval_gate"
-    return "halt"
+    if state.get("stop_reason"):
+        return "halt"
+    if state.get("assess_only") or state.get("decision") in ("REFER_SIU", "NEEDS_INFO"):
+        return END
+    return "approval_gate"
 
 
 def approval_gate(state: AgentState) -> AgentState:
@@ -324,53 +352,26 @@ def approval_gate(state: AgentState) -> AgentState:
 
 
 def _route_after_gate(state: AgentState) -> str:
-    return "act" if state.get("approval", {}).get("approve") else "halt"
+    approval = state.get("approval", {})
+    if approval.get("payout_override") is not None:
+        return "edit"
+    return "act" if approval.get("approve") else "halt"
 
 
-async def act(state: AgentState, mcp_read: McpClient, mcp_decide: McpClient) -> AgentState:
-    """The only node that writes; the only node holding the decide token."""
-    state["steps"] = state.get("steps", 0) + 1
-    _emit(state, "status", {"node": "act", "message": "writing outcome"})
-    claim_id, tid = state["claim_id"], state["thread_id"]
-    decision = state["decision"]
-    appr = state.get("approval") or {}
+def edit(state: AgentState) -> AgentState:
+    state["payout_amount"] = state["approval"]["payout_override"]
+    state["approval"] = {}
+    return state
 
-    if decision == "REFER_SIU":
-        await mcp_read.call("refer_to_siu", {
-            "claim_id": claim_id, "indicators": state.get("fraud_list", []),
-            "idempotency_key": f"{tid}:siu"})
-        state["act_payload"] = {"outcome": "referred"}
-        return state
-    if decision == "NEEDS_INFO":
-        await mcp_read.call("request_documents", {
-            "claim_id": claim_id, "documents": state.get("missing_documents", []),
-            "idempotency_key": f"{tid}:docs"})
-        state["act_payload"] = {"outcome": "info_requested"}
-        return state
 
-    # COVERED / NOT_COVERED: reachable only after approval
-    if not appr.get("approve"):
-        state["act_payload"] = {"outcome": "rejected"}
-        return state
-    amount = state.get("payout_amount", 0)
-    override, note = appr.get("payout_override"), appr.get("note", "")
-    if override is not None:
-        if not note:
-            state["stop_reason"] = "payout_override requires a note"
-            state["act_payload"] = {"outcome": "halted"}
-            return state
-        amount = int(override)
-    reviewer = appr.get("reviewer") or "handler"
+async def act(state: AgentState, mcp_decide: McpClient) -> AgentState:
+    approval = state["approval"]
     await mcp_decide.call("record_decision", {
-        "claim_id": claim_id, "decision": decision,
-        "primary_clause": state.get("primary_clause", ""),
-        "payout_amount": amount, "approved_by": reviewer,
-        "idempotency_key": f"{tid}:decision"})
-    if decision == "COVERED" and amount > 0:
-        await mcp_decide.call("issue_payout", {
-            "claim_id": claim_id, "amount": amount, "approved_by": reviewer,
-            "idempotency_key": f"{tid}:payout"})
-    state["act_payload"] = {"outcome": "recorded", "payout_amount": amount}
+        "claim_id": state["claim_id"], "claim_version": state["claim"]["claim_version"],
+        "decision": state["decision"],
+        "primary_clause": state["primary_clause"], "payout_amount": state["payout_amount"],
+        "approved_by": approval["reviewer"], "idempotency_key": state["thread_id"]})
+    state["act_payload"] = {"outcome": "recorded", "payout_amount": state["payout_amount"]}
     return state
 
 
@@ -386,15 +387,16 @@ async def halt(state: AgentState) -> AgentState:
 
 # ----------------------------- graph -----------------------------
 
-def build_graph(checkpointer=None):
+def build_graph(checkpointer=None, *, read_only=False):
     mcp_read = McpClient(token=os.environ.get("MCP_READ_TOKEN", "dev-read-token"))
-    mcp_decide = McpClient(token=os.environ.get("MCP_DECIDE_TOKEN", "dev-decide-token"))
+    mcp_decide = None if read_only else McpClient(token=os.environ.get("MCP_DECIDE_TOKEN", "dev-decide-token"))
 
     async def _load(s):
-        return await load_claim(s, mcp_read)
+        return await load_claim({**s, "assess_only": read_only}, mcp_read)
 
     async def _act(s):
-        return await act(s, mcp_read, mcp_decide)
+        assert mcp_decide is not None
+        return await act(s, mcp_decide)
 
     g = StateGraph(AgentState)
     g.add_node("load_claim", _load)
@@ -406,37 +408,26 @@ def build_graph(checkpointer=None):
     g.add_node("validate_output", validate_output_node)
     g.add_node("approval_gate", approval_gate)
     g.add_node("act", _act)
+    g.add_node("edit", edit)
     g.add_node("halt", halt)
 
     g.add_edge(START, "load_claim")
-    g.add_edge("load_claim", "screen_input")
+    g.add_conditional_edges("load_claim", lambda s: "halt" if s.get("stop_reason") else "screen_input",
+                            {"halt": "halt", "screen_input": "screen_input"})
     g.add_edge("screen_input", "fraud_check")
-    g.add_conditional_edges("fraud_check", _route_after_fraud,
-                            {"retrieve_clauses": "retrieve_clauses", "act": "act"})
-    g.add_edge("retrieve_clauses", "assess")
+    g.add_edge("fraud_check", "retrieve_clauses")
+    g.add_conditional_edges("retrieve_clauses", lambda s: "halt" if s.get("stop_reason") else "assess",
+                            {"halt": "halt", "assess": "assess"})
     g.add_edge("assess", "settle")
     g.add_edge("settle", "validate_output")
     g.add_conditional_edges("validate_output", _route_after_validate,
-                            {"act": "act", "approval_gate": "approval_gate", "halt": "halt"})
+                            {END: END, "approval_gate": "approval_gate", "halt": "halt"})
     g.add_conditional_edges("approval_gate", _route_after_gate,
-                            {"act": "act", "halt": "halt"})
+                            {"act": "act", "halt": "halt", "edit": "edit"})
+    g.add_edge("edit", "approval_gate")
     g.add_edge("act", END)
     g.add_edge("halt", END)
     return g.compile(checkpointer=checkpointer)
-
-
-_checkpointer_cm = None
-_checkpointer = None
-
-
-async def get_checkpointer():
-    """Lazily create and enter the AsyncSqliteSaver context (kept alive for process life)."""
-    global _checkpointer_cm, _checkpointer
-    if _checkpointer is None:
-        os.makedirs(os.path.dirname(CHECKPOINT_DB) or ".", exist_ok=True)
-        _checkpointer_cm = AsyncSqliteSaver.from_conn_string(CHECKPOINT_DB)
-        _checkpointer = await _checkpointer_cm.__aenter__()
-    return _checkpointer
 
 
 def new_thread_id() -> str:

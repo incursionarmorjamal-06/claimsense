@@ -27,8 +27,8 @@ cloud deployment.
   the LLM only polishes rationale when configured.
 - Reviewer identity is a server-validated request field bound to
   role/org/claim/limits — real auth deferred (brief 1.2).
-- `docs/architecture.md` is the canonical target design; the SQLite checkpointer,
-  local BM25 retrieval and JSONL outbox are the checkout baseline being migrated.
+- `docs/architecture.md` defines the target. PostgreSQL stores checkpoints and outcomes.
+  Policy retrieval uses BM25 while pgvector work is pending.
 
 ## Success metrics (mapped to brief 9.1)
 | Metric | Target |

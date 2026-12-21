@@ -12,7 +12,6 @@ export interface ClaimSummary {
 
 export interface ClaimDetail extends ClaimSummary {
   policy_number: string;
-  customer_id: string;
   documents_received: string[];
   claimant_statement: string;
   vehicle?: Record<string, unknown>;
@@ -34,12 +33,14 @@ export interface TriageResult {
   status: string;
   stop_reason: string | null;
   thread_id: string;
-  tokens: number;
-  cost_usd: number;
+  tokens: number | null;
+  cost_usd: number | null;
+  usage_status: "offline" | "measured" | "unknown";
   latency_ms: number;
 }
 
 export interface StreamEvent {
+  id: string;
   event: string;
   data: Record<string, unknown>;
 }
@@ -58,49 +59,76 @@ export async function getClaim(id: string): Promise<ClaimDetail> {
   return r.json();
 }
 
-/** Stream SSE events from an endpoint; calls onEvent per event. */
-export async function streamEvents(
+/** Read a stream and reconnect by cursor if the transport drops. */
+async function streamEvents(
   url: string,
   body: unknown | null,
+  requestKey: string,
+  claimId: string,
   onEvent: (ev: StreamEvent) => void,
   signal?: AbortSignal,
+  threadId?: string,
+  after = "",
 ): Promise<void> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: body ? JSON.stringify(body) : undefined,
-    signal,
-  });
-  if (!res.ok || !res.body) throw new Error(`request failed: ${res.status}`);
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const blocks = buf.split("\n\n");
-    buf = blocks.pop() ?? "";
-    for (const block of blocks) {
-      let event = "message";
-      let data = "";
-      for (const line of block.split("\n")) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) data += line.slice(5).trim();
+  let cursor = after;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const reconnect = attempt > 0 && !!threadId;
+    if (attempt > 0 && !reconnect && body) throw new Error("Review status unavailable");
+    let finished = false;
+    try {
+      const res = await fetch(reconnect ? `${API}/claims/${claimId}/events/${threadId}` : url, {
+        method: reconnect ? "GET" : "POST",
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream",
+          "Idempotency-Key": requestKey, ...(cursor ? { "Last-Event-ID": cursor } : {}) },
+        body: !reconnect && body ? JSON.stringify(body) : undefined,
+        signal,
+      });
+      if (!res.ok || !res.body) {
+        const error = new Error(`request failed: ${res.status}`);
+        if (res.status >= 400 && res.status < 500) throw Object.assign(error, { permanent: true });
+        throw error;
       }
-      if (data) {
-        try { onEvent({ event, data: JSON.parse(data) }); } catch { /* ignore */ }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() ?? "";
+        for (const frame of frames) {
+          const fields = new Map(frame.split("\n").map((line) => {
+            const separator = line.indexOf(":");
+            return [line.slice(0, separator), line.slice(separator + 1).trim()];
+          }));
+          const payload = fields.get("data");
+          const id = fields.get("id") ?? "";
+          if (!payload || !id || id === cursor) continue;
+          const event = fields.get("event") ?? "message";
+          const data = JSON.parse(payload);
+          cursor = id;
+          threadId = id.split(".")[0];
+          finished = ["done", "error", "approval_required"].includes(event);
+          onEvent({ id, event, data });
+        }
       }
+      if (finished) return;
+    } catch (error) {
+      if (signal?.aborted || (error instanceof Error && "permanent" in error)) throw error;
+      if (finished) return;
     }
   }
+  throw new Error("The stream ended before triage finished.");
 }
 
-export function startTriage(claimId: string, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) {
-  return streamEvents(`${API}/claims/${claimId}/triage`, null, onEvent, signal);
+export function startTriage(claimId: string, requestKey: string,
+                            onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) {
+  return streamEvents(`${API}/claims/${claimId}/triage`, null, requestKey, claimId, onEvent, signal);
 }
 
-export function submitApproval(threadId: string, payload: {
-  approve: boolean; reviewer: string; note?: string; payout_override?: number | null;
-}, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) {
-  return streamEvents(`${API}/approvals/${threadId}`, payload, onEvent, signal);
+export function submitApproval(threadId: string, claimId: string, requestKey: string, payload: {
+  approve: boolean; reviewer: string; proposal_version: string; claim_version: string; note?: string; payout_override?: number | null;
+}, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, after?: string) {
+  return streamEvents(`${API}/approvals/${threadId}`, payload, requestKey, claimId, onEvent, signal, threadId, after);
 }

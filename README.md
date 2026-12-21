@@ -16,26 +16,32 @@ cp .env.example .env   # fill OPENAI_API_KEY if you want live LLM rationale
 
 ```bash
 docker compose up --build
-# frontend: http://localhost:5173   api: http://localhost:8000   mcp: http://localhost:8001
+# frontend: http://localhost:5173   api: http://localhost:8000
 ```
 
 ### Local dev
 
+Run from the repository root. Set `DATABASE_URL` in both backend terminals to the same PostgreSQL database. The API creates the runtime tables and initializes LangGraph persistence on startup. Use a separate database for tests.
+
 ```bash
-# terminal 1 — MCP server
-cd claimsense && DATA_DIR=./data MCP_READ_TOKEN=dev-read-token MCP_DECIDE_TOKEN=dev-decide-token \
-  python3 -m uvicorn mcp_server.server:app --port 8001
+# Install backend dependencies in a virtual environment
+python3 -m pip install -r api/requirements.txt -r mcp_server/requirements.txt
 
-# terminal 2 — API
-cd claimsense && DATA_DIR=./data MCP_URL=http://localhost:8001/mcp \
-  MCP_READ_TOKEN=dev-read-token MCP_DECIDE_TOKEN=dev-decide-token \
-  python3 -m uvicorn api.main:app --port 8000
+# Terminal 1
+export DATABASE_URL=postgresql://claimsense:claimsense-local@localhost:5432/claimsense
+python3 -m uvicorn mcp_server.server:app --port 8001
 
-# terminal 3 — frontend
-cd claimsense/frontend && npm install && npm run dev   # http://localhost:5173
+# Terminal 2
+export DATABASE_URL=postgresql://claimsense:claimsense-local@localhost:5432/claimsense
+python3 -m uvicorn api.main:app --port 8000
+
+# Terminal 3
+cd frontend && npm install && npm run dev
 ```
 
 ## Test
+
+Set `TEST_DATABASE_URL` to a PostgreSQL database that permits creating and dropping isolated test schemas to run the persistence integration tests.
 
 ```bash
 cd claimsense

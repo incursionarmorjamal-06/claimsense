@@ -40,16 +40,21 @@ def live_enabled() -> bool:
     return bool(API_KEY)
 
 
+def assess_offline(messages: list[dict]) -> tuple[dict, dict]:
+    return offline_assess(messages), {"prompt_tokens": 0, "completion_tokens": 0,
+                                      "cost_usd": 0.0, "offline": True}
+
+
 def assess_completion(messages: list[dict]) -> tuple[dict, dict]:
     """One structured-output call. Returns (parsed_json, usage{prompt,completion,cost})."""
     if not live_enabled():
-        return offline_assess(messages), {"prompt_tokens": 0, "completion_tokens": 0,
-                                          "cost_usd": 0.0, "offline": True}
+        return assess_offline(messages)
     body = {
         "model": MODEL,
         "messages": messages,
         "response_format": {"type": "json_schema", "json_schema": ASSESS_SCHEMA},
         "temperature": 0,
+        "max_completion_tokens": 512,
     }
     req = urllib.request.Request(
         f"{BASE_URL.rstrip('/')}/chat/completions",
@@ -60,10 +65,11 @@ def assess_completion(messages: list[dict]) -> tuple[dict, dict]:
         data = json.loads(resp.read())
     content = data["choices"][0]["message"]["content"]
     usage = data.get("usage", {})
-    pin, pout = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
+    pin, pout = usage.get("prompt_tokens"), usage.get("completion_tokens")
     return json.loads(content), {
         "prompt_tokens": pin, "completion_tokens": pout,
-        "cost_usd": round(pin * PRICE_IN + pout * PRICE_OUT, 6), "offline": False}
+        "cost_usd": (round(pin * PRICE_IN + pout * PRICE_OUT, 6)
+                     if pin is not None and pout is not None and MODEL == "gpt-4o-mini" else None), "offline": False}
 
 
 def offline_assess(messages: list[dict]) -> dict:

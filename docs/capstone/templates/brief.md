@@ -31,7 +31,7 @@ From the organizer brief (binding unless organizer confirms otherwise):
 ## Assumptions and unresolved questions
 
 - Assumes the organizer's hackathon scorecard and unseen-seed protocol still apply.
-- Assumes PostgreSQL+pgvector replaces SQLite checkpoints, BM25 local files and the JSONL outbox as the runtime system of record (per architecture.md), with migration tested from the existing stores.
+- PostgreSQL is the runtime system of record. The design calls for pgvector retrieval and a verified import of historical data.
 - Decided 2026-12-22 (Jamal): committed scope = core hardening — PostgreSQL+pgvector, transactional outbox, action-bound approvals, SSE replay. Stretch = async LLM judge, Langfuse, multi-replica API, Redis Streams, full VM release drill. Deferred = production reviewer auth, cloud deployment.
 - Open: effective team schedule and code freeze (brief dates were 21–22 Dec; today is 22 Dec). Recalibrate if the team confirms a different window.
 

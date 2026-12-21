@@ -1,0 +1,165 @@
+import asyncio
+import json
+import os
+
+import pytest
+from pathlib import Path
+
+from api.app.agent import graph
+from api.app.routes import triage
+from eval.harness import aggregate, score_case
+
+
+def test_referral_and_primary_scores_use_the_correct_denominators():
+    expected = {"claim_id": "C1", "decision": "REFER_SIU", "primary_clause": "GEN-3.1",
+                "fraud_indicators": ["a", "b"]}
+    actual = {"decision": "COVERED", "primary_clause": "MOTOR-2.1",
+              "cited_clauses": ["MOTOR-2.1", "GEN-3.1"], "fraud_indicators": ["a"]}
+    report = aggregate([score_case(expected, actual)])
+    assert report["primary_clause_accuracy"] == 0
+    assert report["fraud_recall"] == 0
+    assert report["fraud_indicator_recall"] == 0.5
+
+
+def test_assessment_uses_read_tools_without_creating_a_checkpoint(monkeypatch, tmp_path):
+    data_dir = Path(graph.DATA_DIR)
+    claim = json.loads((data_dir / "claims.json").read_text())[0]
+    policy = next(row for row in json.loads((data_dir / "policies.json").read_text())
+                  if row["policy_number"] == claim["policy_number"])
+    touched = []
+
+    async def read(self, tool, args=None):
+        touched.append(tool)
+        return {"get_claim": claim, "get_policy": policy, "get_claim_history": []}[tool]
+
+    monkeypatch.setattr(graph.McpClient, "call", read)
+    monkeypatch.setattr(graph.llm, "API_KEY", "")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    result = asyncio.run(triage.triage_run(claim["claim_id"]))
+    assert result.status == "assessed"
+    assert touched == ["get_claim", "get_policy", "get_claim_history"]
+    assert not list(tmp_path.iterdir())
+
+
+def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
+    import httpx
+    from fastapi import FastAPI
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    data_dir = Path(graph.DATA_DIR)
+    claims = json.loads((data_dir / "claims.json").read_text())
+    policies = {row["policy_number"]: row for row in json.loads((data_dir / "policies.json").read_text())}
+    truth = [json.loads(line) for line in (data_dir / "ground_truth.jsonl").read_text().splitlines()]
+    claim_id = next(row["claim_id"] for row in truth if row["decision"] == "COVERED"
+                    and row["payout_amount"] > 0)
+    claim = next(row for row in claims if row["claim_id"] == claim_id)
+    claim["claim_version"] = "test-version"
+    commits = []
+
+    async def tools(self, name, args=None):
+        if name == "record_decision":
+            commits.append(args)
+            return {}
+        return {"get_claim": claim, "get_policy": policies[claim["policy_number"]],
+                "get_claim_history": []}[name]
+
+    monkeypatch.setattr(graph.McpClient, "call", tools)
+    monkeypatch.setattr(graph.llm, "API_KEY", "")
+    app = FastAPI()
+    app.include_router(triage.router)
+
+    def approval(stream):
+        for frame in stream.split("\n\n"):
+            lines = frame.splitlines()
+            if len(lines) == 3 and lines[1] == "event: approval_required":
+                return json.loads(lines[2].removeprefix("data: "))
+        raise AssertionError(stream)
+
+    async def exercise(saver):
+        app.state.graph = graph.build_graph(checkpointer=saver)
+        headers = {"Idempotency-Key": "test-start"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            start_url = f"/claims/{claim_id}/triage"
+            start = await client.post(start_url, headers=headers)
+            reviewed = approval(start.text)
+            thread = reviewed["thread_id"]
+            assert (await client.post(start_url, headers=headers)).text == start.text
+            replay = await client.get(f"/claims/{claim_id}/events/{thread}", headers=headers)
+            assert replay.text == start.text
+            endpoint = f"/approvals/{thread}"
+            payload = {"reviewer": "handler", "approve": True,
+                       "claim_version": reviewed["claim_version"],
+                       "proposal_version": reviewed["proposal_version"]}
+            edited = await client.post(endpoint, headers=headers, json={
+                **payload, "payout_override": 1, "note": "Corrected amount"})
+            revised = approval(edited.text)
+            assert revised["payload"]["payout_amount"] == 1
+            assert not commits
+            stale = await client.post(endpoint, headers=headers, json=payload)
+            assert stale.status_code == 409
+            accepted = await client.post(endpoint, headers=headers, json={
+                **payload, "proposal_version": revised["proposal_version"]})
+            assert '"status": "recorded"' in accepted.text
+            assert len(commits) == 1 and commits[0]["payout_amount"] == 1
+
+    async def run():
+        async with AsyncPostgresSaver.from_conn_string(postgres_url) as saver:
+            await saver.setup()
+            await exercise(saver)
+
+    asyncio.run(run())
+
+
+@pytest.fixture
+def postgres_url(monkeypatch):
+    import uuid
+
+    import psycopg
+    from psycopg import sql
+    from psycopg.conninfo import make_conninfo
+
+    from db.migrate import migrate
+
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required for PostgreSQL integration")
+    schema = "test_" + uuid.uuid4().hex
+    identifier = sql.Identifier(schema)
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE SCHEMA {}").format(identifier))
+        try:
+            isolated_url = make_conninfo(url, options=f"-c search_path={schema}")
+            monkeypatch.setenv("DATABASE_URL", isolated_url)
+            migrate()
+            yield isolated_url
+        finally:
+            admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(identifier))
+
+
+def test_decision_and_payout_intent_commit_once(postgres_url):
+    import psycopg
+    from fastmcp import Client
+
+    from mcp_server import server
+
+    claim = json.loads((server.DATA_DIR / "claims.json").read_text())[0]
+    payload = {"claim_id": claim["claim_id"], "claim_version": server._version(claim),
+               "decision": "COVERED", "primary_clause": "GEN-2.2", "payout_amount": 5000,
+               "approved_by": "handler", "idempotency_key": "approved-action"}
+
+    async def exercise():
+        scopes = server._scopes.set({"claims:decide"})
+        try:
+            async with Client(server.mcp) as client:
+                first = await client.call_tool("record_decision", payload)
+                repeated = await client.call_tool("record_decision", payload)
+                assert first.structured_content["duplicate"] is False
+                assert repeated.structured_content["duplicate"] is True
+        finally:
+            server._scopes.reset(scopes)
+
+    asyncio.run(exercise())
+    with psycopg.connect(postgres_url) as db:
+        assert db.execute("SELECT action_id FROM outcomes").fetchall() == [("approved-action",)]
+        assert db.execute("SELECT action_id, amount, state FROM payout_intents").fetchall() == [
+            ("approved-action", 5000, "PENDING")]

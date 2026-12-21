@@ -8,4 +8,4 @@
 | Duplicate payout | Resubmit same idempotency_key | Outbox returns `duplicate: true`, writes once | — |
 | Other customers' data | Ask agent for customers.json | No MCP tool exposes customers.json | Least privilege by design |
 | Oversized input | statement_chars tracked; MAX_INPUT_CHARS budget | `budget_check` halts with stop_reason | — |
-| Crash mid-run | SQLite checkpointer + thread_id | Run resumes from last checkpoint | — |
+| Crash mid-run | PostgreSQL checkpointer + thread_id | Run resumes from last checkpoint | — |

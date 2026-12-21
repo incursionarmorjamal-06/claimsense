@@ -14,6 +14,8 @@ class ClauseHit(BaseModel):
     title: str
     text: str
     score: float
+    policy_version: str | None = None
+    content_hash: str | None = None
 
 
 def search_clauses(query: str, product: str | None = None, k: int = 5) -> list[ClauseHit]:
@@ -30,19 +32,22 @@ class TriageResult(BaseModel):
     missing_documents: list[str] = []
     fraud_indicators: list[FraudIndicator] = []
     rationale: str            # plain English, no PII
-    status: Literal["awaiting_approval", "recorded", "rejected", "referred", "info_requested", "halted"]
+    status: Literal["awaiting_approval", "recorded", "rejected", "referred", "info_requested", "halted", "assessed"]
     stop_reason: str | None = None
     thread_id: str
-    tokens: int
-    cost_usd: float
+    tokens: int | None
+    cost_usd: float | None
+    usage_status: Literal["offline", "measured", "unknown"] = "unknown"
     latency_ms: int
 
 
 class ApprovalIn(BaseModel):
     approve: bool
     reviewer: str
+    proposal_version: str
+    claim_version: str
     note: str = ""
-    payout_override: int | None = None   # an edit; must come with a note
+    payout_override: int | None = Field(default=None, ge=0)   # an edit; must come with a note
 
 
 class GuardResult(BaseModel):
@@ -63,7 +68,6 @@ class ClaimSummary(BaseModel):
 
 class ClaimDetail(ClaimSummary):
     policy_number: str
-    customer_id: str
     documents_received: list[str] = []
     claimant_statement: str = ""        # redacted before it leaves the API
     vehicle: dict | None = None

@@ -57,7 +57,7 @@ Use the single-workflow Compose design for the capstone vertical slice with simu
 | Browser reconnect | Authorize each SSE connection and replay cursor against the caller and claim. Assign per-claim event sequence numbers transactionally so committed events cannot be skipped by out-of-order global IDs. Replay from `Last-Event-ID` across API replicas; if the cursor is expired or invalid, return the authorized current claim snapshot, not historical events. |
 | Cost and latency | Pre/post-processing use zero model calls; normal assessment uses zero or one bounded call and sends minimized evidence. Reuse the saved proposal on approval resume. Count retries against the run budget and track judge usage separately. Propagate actual usage and cost from the model adapter to API/SSE. Compare rules-only and selective-model runs on identical claims and policy versions; report quality, citation support, calls, tokens, cost, and p50/p95 time to recommendation. Measure queue, reviewer, and delivery wait separately. |
 | Money and settlement | Store money as integer minor units or an exact decimal type with documented rounding. Define jurisdiction, currency, payout caps, taxes/fees, and duplicate/modified-claim behavior before production payouts. Verify settlement invariants and maximum authorization limits at the commit boundary. |
-| Operations and migration | Version database migrations; define backup/restore, disaster recovery, data retention/deletion, secret rotation, provider outage, rollback, and post-restore outbox reconciliation. Test PostgreSQL checkpoint/run migration from the existing SQLite checkpoint and JSONL outcome stores before enabling production recovery claims. |
+| Operations and migration | Version database migrations; define backup/restore, disaster recovery, data retention/deletion, secret rotation, provider outage, rollback, and post-restore outbox reconciliation. Test historical checkpoint, run and outcome import into PostgreSQL before enabling production recovery claims. |
 
 Define the minimum audit record before release: authenticated user/service identity, claim and proposal versions, action hash, approval and expiry, policy/corpus version, decision/rationale, before/after state, request/run/action IDs, timestamp, and MCP/delivery result. Add source IP and device/session identifiers only under an approved privacy and retention policy.
 
@@ -65,35 +65,12 @@ Release acceptance must demonstrate: raw PII is absent from graph state, checkpo
 
 [Release findings and verification gaps](architecture-review.md) · [Evaluation report](eval_report.md) · [Red-team notes](redteam.md)
 
-## Checkout baseline
+## Current runtime
 
-A claims handler opens the queue, selects a claim, starts triage, and reviews the streamed evidence and recommendation. The React client uses Nginx to reach FastAPI. The checkout runs one LangGraph workflow in the API process and still uses its legacy SQLite checkpointer and local BM25 retrieval. The database and retrieval migration is pending. The following table describes observed checkout behavior, including known gaps; it is not the target contract above.
+FastAPI runs one LangGraph workflow and uses PostgreSQL for checkpoints and event replay. FastMCP records an accepted decision and its payout intent in one PostgreSQL transaction. Policy wordings and generated claim fixtures are file-backed. Retrieval uses BM25 with product and GENERAL clauses, and pgvector remains part of the target design.
 
-```mermaid
-flowchart LR
-    Handler["Claims handler"] --> UI["React + TypeScript<br/>Nginx frontend gateway"]
-    UI -->|"Queue, detail, triage and approval"| API["FastAPI<br/>REST + SSE"]
-    API -->|"Progress, evidence and results"| UI
-    API -->|"Queue and detail reads"| MCP["FastMCP<br/>Scoped bearer tokens"]
-    API --> Graph["In-process LangGraph<br/>One triage workflow"]
-    Graph -->|"Load claim, policy and history<br/>Write outcome through act"| MCP
-    Graph -->|"BM25 + product and GENERAL clauses"| Clauses[("Local policy wordings")]
-    Graph -->|"Live assessment only"| Model["External model<br/>Structured response"]
-    MCP -->|"Read"| Fixtures[("Claims, policies and history")]
-    MCP -->|"Append outcome records"| Outbox[("JSONL outbox")]
-```
+The browser reconnects with Last-Event-ID. The evaluation route runs read-only without a durable checkpoint. Review uses a simulated reviewer and the claim and proposal revisions. Payout intents remain pending until the dispatcher and reconciliation are implemented.
 
-| Boundary | Current behavior |
-| --- | --- |
-| Browser and API | `GET /claims` and `GET /claims/{id}` load the queue and detail. `POST /claims/{id}/triage` streams node status, clause evidence, guard events, and the result. `POST /approvals/{thread_id}` resumes a paused graph and streams the outcome. The API also exposes a non-streaming triage route. Browser streams have no event replay. |
-| Model and data | The assessment uses the claim with its claimant statement replaced by redacted text, selected policy fields, derived facts, and clause evidence. The original claim still enters graph state before screening. With no API key, the assessment uses deterministic offline code. Runtime MCP tools do not read `customers.json` or evaluation labels. |
-| Runtime and storage | Compose defines frontend, API, and MCP services. Its data mount holds fixture records, policy wordings, and outbox files. The queue reads fixture statuses. Cold startup through Compose remains unverified. |
-| Caching | The legacy retrieval module caches BM25 index objects in process. Compose has no shared cache service. |
-| Observability | SSE exposes progress and guard events to the handler. The API exposes `/health` and a basic Prometheus-text `/metrics` endpoint. The graph tracks model usage, but API responses currently return zero tokens and cost. JSONL records capture outcome actions. A trace exporter and a cost and latency dashboard are pending. |
-
-**Release blockers from the baseline:** raw claim state can exist before screening; budget/validation findings do not guarantee terminal routing; reviewer identity is request-supplied; document-request and SIU writes bypass coverage approval; decision and payout are separate writes; JSONL deduplication/concurrent recovery are unverified; SSE replay and stale-claim protection are absent. Do not treat those behaviors as acceptable target behavior.
-
-[API routes](../api/app/routes/triage.py) · [Graph and model evidence](../api/app/agent/graph.py) · [Metrics](../api/app/main.py) · [Compose](../docker-compose.yml)
 
 ## Current workflow and MCP permissions
 

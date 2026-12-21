@@ -35,7 +35,7 @@ def _d(s: str) -> date:
     return date.fromisoformat(s[:10])
 
 
-def fraud_indicators(claim: dict, policy: dict, history: list[dict]) -> list[str]:
+def fraud_indicators(claim: dict, policy: dict, history: list[dict], *, scoped_history: bool = False) -> list[str]:
     """GEN-3.1 indicators a/b/c. Two or more -> REFER_SIU."""
     ind = []
     incident = _d(claim["incident_date"])
@@ -43,9 +43,12 @@ def fraud_indicators(claim: dict, policy: dict, history: list[dict]) -> list[str
     reported = _d(claim["reported_date"])
     if 0 <= (incident - inception).days <= 15:
         ind.append("a")
-    window_start = date(incident.year - 1, incident.month, incident.day)
+    try:
+        window_start = incident.replace(year=incident.year - 1)
+    except ValueError:
+        window_start = incident.replace(year=incident.year - 1, day=28)
     n_prior = sum(1 for h in history
-                  if h.get("customer_id") == claim["customer_id"]
+                  if (scoped_history or h.get("customer_id") == claim["customer_id"])
                   and window_start <= _d(h["date"]) < incident)
     if n_prior >= 3:
         ind.append("b")

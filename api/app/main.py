@@ -1,20 +1,39 @@
 """ClaimSense FastAPI service entrypoint."""
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from collections import defaultdict
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 
-from api.app.routes.triage import router as triage_router
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from psycopg import AsyncConnection, Error
+
+from api.app.agent.graph import build_graph
+from api.app.routes.triage import drain_runs, router as triage_router
+from db.migrate import migrate
 
 DATA_DIR = os.environ.get("DATA_DIR", "./data")
 MCP_URL = os.environ.get("MCP_URL", "http://localhost:8001/mcp")
 
-app = FastAPI(title="ClaimSense API", version="0.1.0")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await asyncio.to_thread(migrate)
+    async with AsyncPostgresSaver.from_conn_string(os.environ["DATABASE_URL"]) as saver:
+        await saver.setup()
+        app.state.graph = build_graph(checkpointer=saver)
+        try:
+            yield
+        finally:
+            await drain_runs()
+
+
+app = FastAPI(title="ClaimSense API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"],
                    allow_methods=["*"], allow_headers=["*"])
 app.include_router(triage_router)
@@ -41,7 +60,12 @@ async def health():
             checks["mcp_reachable"] = True
     except Exception:
         checks["mcp_reachable"] = False
-    ok = checks["data_dir"] and checks["mcp_reachable"]
+    try:
+        async with await AsyncConnection.connect(os.environ["DATABASE_URL"], connect_timeout=2):
+            checks["postgres_reachable"] = True
+    except Error:
+        checks["postgres_reachable"] = False
+    ok = checks["data_dir"] and checks["mcp_reachable"] and checks["postgres_reachable"]
     return {"status": "ok" if ok else "degraded", "checks": checks,
             "llm_mode": "live" if checks["llm_key"] else "offline"}
 
