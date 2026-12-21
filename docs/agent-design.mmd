@@ -1,0 +1,85 @@
+---
+title: ClaimSense agent design (target)
+config:
+  theme: base
+  themeVariables:
+    background: '#ffffff'
+    fontSize: '14px'
+    primaryColor: '#ffffff'
+    primaryTextColor: '#172333'
+    primaryBorderColor: '#64748b'
+    lineColor: '#536478'
+    titleColor: '#172333'
+    edgeLabelBackground: '#ffffff'
+    clusterBkg: '#f6f8fa'
+    clusterBorder: '#aebac8'
+  flowchart:
+    curve: linear
+    nodeSpacing: 30
+    rankSpacing: 42
+    wrappingWidth: 185
+---
+flowchart TB
+    Start(["Start triage<br/>Authorized claim and run ID"])
+
+    subgraph Triage["⚙︎ Single LangGraph workflow"]
+        direction TB
+        Load["Load claim, policy and history<br/>Scoped MCP read tools"]
+        Screen["⛨ Input guard<br/>Redact PII before checkpointing or model calls<br/>Check input budget and instruction-like content"]
+        Fraud{"Deterministic fraud<br/>referral rule triggered?"}
+        Retrieve["Retrieve citable clauses<br/>pgvector search scoped to product and policy version"]
+        Assess["Structured assessment<br/>Rules-only or one bounded model call in a normal run"]
+        Settle["Reconcile policy facts and calculate payout<br/>Deterministic settlement rules"]
+        Proposal["Create SIU referral proposal"]
+        Validate["✓ Validate decision, evidence, citations,<br/>rationale, payout and output PII"]
+        Safe{"Safe and valid?"}
+        Route{"Approval required<br/>for this action?"}
+
+        Load --> Screen -->|Screened evidence| Fraud
+        Fraud -->|Yes| Proposal --> Validate
+        Fraud -->|No| Retrieve --> Assess --> Settle --> Validate
+        Validate --> Safe
+        Safe -->|Yes| Route
+    end
+
+    subgraph Approval["✓ Versioned human approval"]
+        direction TB
+        Pause["Save proposal and pause via LangGraph interrupt"]
+        Review{"Authenticated handler<br/>reviews in frontend"}
+        Edit["Create a new proposal version<br/>Require an edit note"]
+        Pause --> Review
+        Review -->|Edit| Edit
+    end
+
+    DB[("PostgreSQL + pgvector<br/>Screened checkpoints, proposal versions,<br/>approvals, outcomes and policy vectors")]
+    Commit["⛨ Authorized MCP commit<br/>Verify action policy and exact approval when required<br/>Use a stable action ID"]
+    Done(["Persist outcome, audit and delivery intent<br/>Repeated commit returns the saved outcome"])
+    Stop(["Stop with a reason<br/>No claim action committed"])
+
+    Judge["✓ Asynchronous LLM judge<br/>Score grounding, citations and rationale"]
+    Trace["▥ Langfuse container<br/>Run telemetry and rubric scores"]
+
+    Start --> Load
+    Screen -->|"Unsafe input or budget exhausted"| Stop
+    Assess -->|"Assessment failed or budget exhausted"| Stop
+    Safe -->|No| Stop
+    Route -->|"Coverage decisions, payouts or edited proposals"| Pause
+    Route -->|"Explicitly allowed by action policy"| Commit
+    Route -->|"Action policy unresolved"| Stop
+    Edit --> Validate
+    Review -->|"Approve exact version"| Commit
+    Review -->|Reject| Stop
+    Commit -->|"Commit verified"| Done
+    Commit -->|"Approval or authority check fails"| Stop
+
+    DB -->|"Scoped clause results"| Retrieve
+    Pause -->|"Persist screened checkpoint and proposal"| DB
+    Commit -->|"Verify approval and write outcome transactionally"| DB
+    Safe -.->|"Sample validated, PII-screened output"| Judge
+    Triage -.->|"Allowlisted run telemetry"| Trace
+    Judge -.->|"Rubric scores by opaque run ID"| Trace
+
+    classDef emphasis fill:#e9eef3,stroke:#46576b,stroke-width:1.5px,color:#172333
+    classDef evaluation fill:#ffffff,stroke:#64748b,stroke-width:1.2px,stroke-dasharray:4 3,color:#172333
+    class Screen,Review,DB,Commit,Trace emphasis
+    class Judge evaluation

@@ -30,8 +30,8 @@ services:
     depends_on:
       - claims-mcp
 
-  web:
-    build: ./web
+  frontend:
+    build: ./frontend
     ports:
       - "5173:80"
     depends_on:

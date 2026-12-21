@@ -14,11 +14,11 @@ jobs:
       - run: python scripts/generate_claims_data.py --seed 42 --claims 60 --out data
       - run: python eval/build_golden_set.py
       - run: pytest tests -q
-  web:
+  frontend:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: claimsense/web
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

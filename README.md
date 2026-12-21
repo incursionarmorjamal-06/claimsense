@@ -16,7 +16,7 @@ cp .env.example .env   # fill OPENAI_API_KEY if you want live LLM rationale
 
 ```bash
 docker compose up --build
-# web: http://localhost:5173   api: http://localhost:8000   mcp: http://localhost:8001
+# frontend: http://localhost:5173   api: http://localhost:8000   mcp: http://localhost:8001
 ```
 
 ### Local dev
@@ -31,8 +31,8 @@ cd claimsense && DATA_DIR=./data MCP_URL=http://localhost:8001/mcp \
   MCP_READ_TOKEN=dev-read-token MCP_DECIDE_TOKEN=dev-decide-token \
   python3 -m uvicorn api.main:app --port 8000
 
-# terminal 3 — web
-cd claimsense/web && npm install && npm run dev   # http://localhost:5173
+# terminal 3 — frontend
+cd claimsense/frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
 ## Test
@@ -60,9 +60,10 @@ python3 eval/harness.py --base-url http://localhost:8000 --out eval/reports/base
 - `api/app/retrieval/` — clause splitter + BM25 `search_clauses`
 - `api/app/guards/` — PII redaction, injection flagging, output validation, budgets
 - `api/app/routes/` — REST + SSE endpoints
-- `web/` — React 19 + TS + Vite client
+- `frontend/` — React 19 + TS + Vite client
 - `eval/` — golden set builder + scoring harness
-- `docs/` — framing, architecture, decisions, eval report, red-team notes
+- [Architecture](docs/architecture.md) — PostgreSQL and pgvector target design, workflow, and checkout baseline
+- `docs/` — framing, decisions, eval report, and red-team notes
 
 ## Configuration
 

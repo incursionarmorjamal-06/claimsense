@@ -1,0 +1,81 @@
+---
+title: ClaimSense system design (scale-up)
+config:
+  theme: base
+  themeVariables:
+    background: '#ffffff'
+    fontSize: '14px'
+    primaryColor: '#ffffff'
+    primaryTextColor: '#172333'
+    primaryBorderColor: '#64748b'
+    lineColor: '#536478'
+    titleColor: '#172333'
+    edgeLabelBackground: '#ffffff'
+    clusterBkg: '#f6f8fa'
+    clusterBorder: '#aebac8'
+  flowchart:
+    curve: linear
+    nodeSpacing: 30
+    rankSpacing: 45
+    wrappingWidth: 180
+---
+flowchart TB
+    %% Workers execute the action after PostgreSQL records the versioned approval.
+    %% The asynchronous judge sends scores for PII-screened records to Langfuse.
+
+    subgraph Review["Handler workspace"]
+        Frontend["▣ Frontend (frontend/)<br/>Claim queue, timeline and human approval"]
+        Gateway["⇆ HTTPS ingress<br/>Load balances when FastAPI has multiple replicas"]
+        API["FastAPI replicas<br/>Claim snapshots, approval and SSE replay"]
+        Frontend <-->|"REST and SSE"| Gateway
+        Gateway <-->|"REST and SSE"| API
+    end
+
+    subgraph State["Durable state and dispatch"]
+        DB[("PostgreSQL + pgvector<br/>Claims, checkpoints, timeline and policy vectors")]
+        Relay["⇢ Transactional outbox relay<br/>Publish pending jobs by stage"]
+        Streams[["Redis Streams<br/>Workers pull jobs by stage"]]
+        DB -->|"Pending outbox jobs"| Relay --> Streams
+    end
+
+    subgraph Work["Workflow and delivery"]
+        Pre["Pre-processing workers<br/>Validate intake"]
+        PII["⛨ PII guard<br/>Redact evidence before checkpointing and model calls"]
+        Agent["⚙︎ LangGraph workers<br/>Start or resume one workflow"]
+        Output["✓ Output validation<br/>Check citations, amounts and PII"]
+        Post["✓ Post-processing workers<br/>Recheck reviewer authority and proposal version"]
+        Cache["Optional in-process cache<br/>Published, versioned policy clauses"]
+        Pre --> PII --> Agent --> Output
+        Agent -.->|"If profiling warrants it"| Cache
+    end
+
+    subgraph Private["Private integrations"]
+        Evidence[("Restricted evidence store<br/>Versioned policy corpus")]
+        MCP["Private claims MCP<br/>Scoped evidence and policy reads"]
+        Model["Bounded model assessment"]
+        Delivery["⇢ Delivery adapters<br/>Documents, SIU and simulated payout"]
+    end
+
+    subgraph Quality["Observability and evaluation"]
+        Judge["✓ Asynchronous LLM judge<br/>Grounding, citations and rationale"]
+        Trace["▥ Langfuse container<br/>Traces and evaluation scores"]
+        Judge -.->|"Rubric scores by opaque run ID"| Trace
+    end
+
+    API <-->|"Versioned approvals and timeline replay"| DB
+    Streams --> Pre & Agent & Post
+    Evidence & MCP --> Pre
+    Agent <-->|"Policy clauses scoped by product and version"| DB
+    Agent <-->|"Minimized evidence and structured output"| Model
+    Output -->|"Persist proposal for review"| DB
+    Post -->|"Execute approved action by stable action ID"| Delivery
+    Work -->|"Workers commit before acknowledging jobs"| DB
+    Work -.->|"Allowlisted worker telemetry"| Trace
+    Output -.->|"Sampled, PII-screened records"| Judge
+
+    classDef service fill:#ffffff,stroke:#64748b,stroke-width:1.2px,color:#172333
+    classDef emphasis fill:#e9eef3,stroke:#46576b,stroke-width:1.5px,color:#172333
+    classDef evaluation fill:#ffffff,stroke:#64748b,stroke-width:1.2px,stroke-dasharray:4 3,color:#172333
+    class Frontend,DB,Streams,PII,Agent,Post,Trace emphasis
+    class Gateway,API,Relay,Pre,Output,Evidence,MCP,Model,Delivery service
+    class Judge,Cache evaluation

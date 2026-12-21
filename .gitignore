@@ -6,8 +6,8 @@ checkpoints*.sqlite-wal
 __pycache__/
 *.pyc
 node_modules/
-web/dist/
-web/*.tsbuildinfo
+frontend/dist/
+frontend/*.tsbuildinfo
 eval/reports/*.json
 !eval/reports/.gitkeep
 .DS_Store
