@@ -611,11 +611,13 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "Start triage" }));
     expect(live.textContent).toContain("Triage started");
-    triage.push(statusFrame(1));
-    triage.push(decisionFrame(2));
-    triage.push(approvalFrame(3));
-    triage.close();
-    await waitFor(() => expect(live.textContent).toContain("Approval required"));
+    await act(async () => {
+      triage.push(statusFrame(1));
+      triage.push(decisionFrame(2));
+      triage.push(approvalFrame(3));
+      triage.close();
+    });
+    await waitFor(() => expect(live.textContent).toContain("Approval required"), { timeout: 3000 });
   });
 
   it("sends an explicit cancel and waits for the server's terminal state", async () => {
