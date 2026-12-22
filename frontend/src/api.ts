@@ -96,6 +96,7 @@ const API = "/api";
 const TOKEN_KEY = "claimsense_access_token";
 const REVIEWER_KEY = "claimsense_reviewer_id";
 const ROLE_KEY = "claimsense_role";
+const AUTO_TRIAGE_KEY = "claimsense_auto_triage";
 export const SESSION_EXPIRED_EVENT = "claimsense:session-expired";
 const TERMINAL_EVENTS = new Set(["done", "error", "approval_required"]);
 const MAX_ATTEMPTS = 5;
@@ -381,6 +382,15 @@ export function getStoredRole(): AppRole | null {
   return role === "reviewer" || role === "leader" || role === "dev" || role === "admin"
     ? role
     : null;
+}
+
+export function getAutoTriage(): boolean {
+  return localStorage.getItem(AUTO_TRIAGE_KEY) === "1";
+}
+
+export function setAutoTriage(enabled: boolean): void {
+  if (enabled) localStorage.setItem(AUTO_TRIAGE_KEY, "1");
+  else localStorage.removeItem(AUTO_TRIAGE_KEY);
 }
 
 export function clearSession(): void {

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { AppRole, ClaimDetail, ClaimSummary, ReplaySnapshot, StreamEvent, TriageResult, WorkspaceView } from "./api";
 import {
-  ApiError, cancelRun, clearSession, getClaim, getPayoutStatus, getStoredReviewer, getStoredRole,
-  getStoredToken, login as apiLogin, listClaims, SESSION_EXPIRED_EVENT,
+  ApiError, cancelRun, clearSession, getAutoTriage, getClaim, getPayoutStatus, getStoredReviewer, getStoredRole,
+  getStoredToken, login as apiLogin, listClaims, SESSION_EXPIRED_EVENT, setAutoTriage,
   startTriage, streamClaimEvents, submitApproval,
 } from "./api";
 import { AdminConsole, DevConsole, LeaderDashboard } from "./dashboards";
@@ -55,23 +55,56 @@ function usageLine(r: { tokens?: number | null; cost_usd?: number | null; usage_
   return `Usage: ${parts.join(" · ") || "unavailable"}${r.usage_status ? ` (${r.usage_status})` : ""}`;
 }
 
-function WorkflowSection({ title, summary, open, children }: {
+type WorkflowStage = {
+  id: "activity" | "recommendation" | "decision";
   title: string;
   summary: ReactNode;
-  open: boolean;
-  children: ReactNode;
+  body: ReactNode;
+};
+
+function Workflow({ stages, initialStage }: {
+  stages: WorkflowStage[];
+  initialStage: WorkflowStage["id"];
 }) {
+  const [expanded, setExpanded] = useState<WorkflowStage["id"] | null>(initialStage);
+
   return (
-    <li className="workflow-step">
-      <details className="workflow-section" open={open}>
-        <summary className="workflow-toggle">
-          <span className="workflow-title">{title}</span>
-          <span className="workflow-summary">{summary}</span>
-          <span className="workflow-chevron" aria-hidden="true" />
-        </summary>
-        {children}
-      </details>
-    </li>
+    <section className="surface-card workflow-card" aria-labelledby="workflow-heading">
+      <h3 id="workflow-heading">Triage workflow</h3>
+      <ol className="workflow-list">
+        {stages.map(({ id, title, summary }, index) => (
+          <li className="workflow-step" key={id}>
+            <button
+              type="button"
+              id={`workflow-${id}-toggle`}
+              className="workflow-toggle"
+              aria-expanded={id === expanded}
+              aria-controls={`workflow-${id}`}
+              onClick={() => setExpanded(id === expanded ? null : id)}
+            >
+              <span className="workflow-number" aria-hidden="true">{index + 1}</span>
+              <span className="workflow-labels">
+                <span className="workflow-title">{title}</span>
+                <span className="workflow-summary">{summary}</span>
+              </span>
+              <span className="workflow-chevron" aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ol>
+      {stages.map(({ id, title, body }) => (
+        <section
+          key={id}
+          id={`workflow-${id}`}
+          className="workflow-panel"
+          aria-labelledby={`workflow-${id}-heading`}
+          hidden={id !== expanded}
+        >
+          <h4 id={`workflow-${id}-heading`}>{title}</h4>
+          {body}
+        </section>
+      ))}
+    </section>
   );
 }
 
@@ -100,13 +133,16 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [autoTriage, setAutoTriageEnabled] = useState<boolean>(getAutoTriage);
 
   const abortRef = useRef<AbortController | null>(null);
   const runRef = useRef<RunRef>({ claimId: "", threadId: null, runId: null, cursor: "", cancellation: null });
+  const savedRuns = useRef(new Map<string, { run: RunRef; note: string; editAmount: string }>());
   const genRef = useRef(0);
   const selectedIdRef = useRef<string | null>(null);
   const triageLock = useRef(false);
   const submitLock = useRef(false);
+  const autoStartRef = useRef(false);
 
   const claimsVisible = (role === "reviewer" || role === "admin") && view === "claims";
 
@@ -184,6 +220,7 @@ export default function App() {
       abortRef.current = null;
       genRef.current += 1;
       runRef.current = { claimId: "", threadId: null, runId: null, cursor: "", cancellation: null };
+      savedRuns.current.clear();
       clearSession();
       setReviewerId(null);
       setRole("reviewer");
@@ -330,14 +367,18 @@ export default function App() {
   }, [announce, push, sendQueuedCancellation]);
 
   const openClaim = async (id: string) => {
-    const cancellation = runRef.current.cancellation;
-    if (cancellation && !cancellation.response) return;
+    const run = runRef.current;
+    if (id === selectedIdRef.current && phase !== "error") return;
+    if (submitLock.current || (run.cancellation && !run.cancellation.response)) return;
+    if (run.requestKey) savedRuns.current.set(run.claimId, { run, note, editAmount });
+    const previous = savedRuns.current.get(id);
     const gen = ++genRef.current;
     abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     triageLock.current = false;
-    submitLock.current = false;
     selectedIdRef.current = id;
-    runRef.current = { claimId: id, threadId: null, runId: null, cursor: "", cancellation: null };
+    runRef.current = previous?.run ?? { claimId: id, threadId: null, runId: null, cursor: "", cancellation: null };
     setSelected(null);
     resetRun();
     setPhase("loading");
@@ -347,8 +388,22 @@ export default function App() {
       const detail = await getClaim(id, reviewerId ?? "");
       if (gen !== genRef.current) return;
       setSelected(detail);
-      setPhase("idle");
-      announce(`Opened claim ${id}.`);
+      if (previous) {
+        autoStartRef.current = false;
+        setNote(previous.note);
+        setEditAmount(previous.editAmount);
+        if (previous.run.threadId) {
+          reloadSnapshot(id, gen, controller.signal);
+        } else if (previous.run.requestKey) {
+          setPhase("running");
+          announce(`Reconnecting to triage for ${id}.`);
+          attachStart(id, previous.run.requestKey, gen, controller.signal);
+        }
+      } else {
+        autoStartRef.current = autoTriage;
+        setPhase("idle");
+        announce(`Opened claim ${id}.`);
+      }
     } catch (e) {
       if (gen === genRef.current) {
         setError(String(e));
@@ -362,7 +417,6 @@ export default function App() {
     if (!claim || claim.claim_id !== selectedIdRef.current || phase === "loading" ||
         triageLock.current || phase === "awaiting_approval" ||
         phase === "submitting" || phase === "cancelling") return;
-    triageLock.current = true;
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
@@ -375,10 +429,29 @@ export default function App() {
     setPhase("running");
     setError(null);
     announce(`Triage started for ${claimId}.`);
+    attachStart(claimId, requestKey, gen, ac.signal);
+  };
+
+  // Auto-triage: openClaim arms autoStartRef for a fresh claim; once the
+  // detail has loaded and the workspace is idle, start the run once.
+  useEffect(() => {
+    if (!autoStartRef.current || !selected || phase !== "idle") return;
+    autoStartRef.current = false;
+    runTriage();
+  });
+
+  const toggleAutoTriage = (enabled: boolean) => {
+    setAutoTriageEnabled(enabled);
+    setAutoTriage(enabled);
+    announce(enabled ? "Auto-triage enabled." : "Auto-triage disabled.");
+  };
+
+  const attachStart = (claimId: string, requestKey: string, gen: number, signal: AbortSignal) => {
+    triageLock.current = true;
     startTriage(claimId, reviewerId ?? "", requestKey,
-      (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal)
+      (ev) => { if (gen === genRef.current) handleEvent(ev); }, signal)
       .then(async (res) => {
-        if (ac.signal.aborted || gen !== genRef.current) return;
+        if (signal.aborted || gen !== genRef.current) return;
         triageLock.current = false;
         const run = runRef.current;
         run.cursor = res.cursor;
@@ -389,17 +462,17 @@ export default function App() {
         // request so the read route can report what the server recorded.
         if (run.cancellation?.response && run.threadId) {
           await run.cancellation.response;
-          if (!run.cancellation || ac.signal.aborted || gen !== genRef.current) return;
+          if (!run.cancellation || signal.aborted || gen !== genRef.current) return;
           await streamClaimEvents(claimId, run.threadId, reviewerId ?? "", requestKey,
-            (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal, run.cursor);
+            (ev) => { if (gen === genRef.current) handleEvent(ev); }, signal, run.cursor);
         }
       })
       .catch((e) => {
-        if (ac.signal.aborted || gen !== genRef.current) return;
+        if (signal.aborted || gen !== genRef.current) return;
         triageLock.current = false;
         runRef.current.cancellation = null;
         if (e instanceof ApiError && e.status === 409) {
-          reloadSnapshot(claimId, gen, ac.signal);
+          reloadSnapshot(claimId, gen, signal);
         } else {
           setError(String(e));
           setPhase("error");
@@ -427,13 +500,17 @@ export default function App() {
 
   const reconnect = () => {
     const run = runRef.current;
-    if (!selected || !run.threadId || !run.requestKey) { runTriage(); return; }
+    if (!selected || !run.requestKey) { runTriage(); return; }
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
     const gen = genRef.current;
     setPhase("running");
     setError(null);
+    if (!run.threadId) {
+      attachStart(selected.claim_id, run.requestKey, gen, ac.signal);
+      return;
+    }
     streamClaimEvents(selected.claim_id, run.threadId, reviewerId ?? "", run.requestKey,
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal, run.cursor)
       .then((res) => { run.cursor = res.cursor; })
@@ -520,6 +597,8 @@ export default function App() {
   };
 
   const busy = phase === "running" || phase === "cancelling" || phase === "submitting";
+  const review = phase === "awaiting_approval" || phase === "submitting" ? approval : null;
+  const initialStage = review ? "decision" : result ? "recommendation" : "activity";
   const statusOptions = [...new Set(claims.map((claim) => claim.status).filter(Boolean))].sort();
   const normalizedQuery = queueQuery.trim().toLocaleLowerCase();
   const visibleClaims = claims.filter((claim) => {
@@ -563,6 +642,7 @@ export default function App() {
     abortRef.current = null;
     genRef.current += 1;
     runRef.current = { claimId: "", threadId: null, runId: null, cursor: "", cancellation: null };
+    savedRuns.current.clear();
     clearSession();
     setReviewerId(null);
     setRole("reviewer");
@@ -739,6 +819,14 @@ export default function App() {
           </div>
           <div className="topbar-actions">
             <span className="topbar-context">{role === "admin" ? "Admin workspace" : "Handler workspace"}</span>
+            <label className="auto-triage-toggle">
+              <input
+                type="checkbox"
+                checked={autoTriage}
+                onChange={(e) => toggleAutoTriage(e.target.checked)}
+              />
+              Auto-triage
+            </label>
             <button type="button" className="signout-button" onClick={signOut}>Sign out</button>
           </div>
         </header>
@@ -810,7 +898,7 @@ export default function App() {
                         type="button"
                         className={`claim-row ${selected?.claim_id === claim.claim_id ? "active" : ""}`}
                         aria-current={selected?.claim_id === claim.claim_id ? "true" : undefined}
-                        disabled={phase === "cancelling" && !runRef.current.cancellation?.response}
+                        disabled={phase === "submitting" || (phase === "cancelling" && !runRef.current.cancellation?.response)}
                         onClick={() => openClaim(claim.claim_id)}
                       >
                         <span className="claim-row-heading">
@@ -917,83 +1005,86 @@ export default function App() {
             </section>
 
             {(log.length > 0 || result || approval || busy) && (
-              <section className="surface-card workflow-card" aria-labelledby="workflow-heading">
-                <h3 id="workflow-heading">Triage workflow</h3>
-                <ol className="workflow-list">
-                  <WorkflowSection
-                    title="Agent activity"
-                    summary={phase === "running" || phase === "cancelling"
+              <Workflow
+                key={`${selected.claim_id}-${initialStage}-${review?.proposalVersion ?? ""}`}
+                initialStage={initialStage}
+                stages={[
+                  {
+                    id: "activity",
+                    title: "Agent activity",
+                    summary: phase === "running" || phase === "cancelling"
                       ? <span className="activity-indicator">Live</span>
-                      : `${log.length} ${log.length === 1 ? "update" : "updates"}`}
-                    open={!result}
-                  >
-                    <div className="workflow-body">
-                      {log.length > 0 ? (
-                        <ol className="activity-list" tabIndex={0} aria-label="Agent activity timeline">
-                          {log.map((line, index) => (
-                            <li key={`${line.kind}-${index}`} className={`activity-item activity-${line.kind}`}>
-                              <span className="activity-dot" aria-hidden="true" />
-                              <span>{line.text}</span>
-                            </li>
-                          ))}
-                        </ol>
-                      ) : (
-                        <p className="muted-copy">Waiting for the first progress update from the triage service.</p>
-                      )}
-                    </div>
-                  </WorkflowSection>
-
-                  {result && (
-                    <WorkflowSection
-                      title="Agent recommendation"
-                      summary={<span className={`status-pill status-${statusClass(String(result.decision ?? ""))}`}>
-                        {formatStatus(String(result.decision ?? "Unavailable"))}
-                      </span>}
-                      open
-                    >
-                      <ol className="workflow-body section-thread" aria-label="Recommendation details">
+                      : `${log.length} ${log.length === 1 ? "update" : "updates"}`,
+                    body: log.length > 0 ? (
+                      <ol className="activity-list" tabIndex={0} aria-label="Agent activity timeline">
+                        {log.map((line, index) => (
+                          <li key={`${line.kind}-${index}`} className={`activity-item activity-${line.kind}`}>
+                            <span className="activity-dot" aria-hidden="true" />
+                            <span>{line.text}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    ) : <p className="muted-copy">Waiting for the first progress update from the triage service.</p>,
+                  },
+                  {
+                    id: "recommendation",
+                    title: "Agent recommendation",
+                    summary: result
+                      ? <span className={`status-pill status-${statusClass(String(result.decision ?? ""))}`}>
+                          {formatStatus(String(result.decision ?? "Unavailable"))}
+                        </span>
+                      : "Waiting for triage",
+                    body: result ? (
+                      <ol className="section-thread" aria-label="Recommendation details">
                         <li className="thread-entry">
+                          <h5>Assessment</h5>
                           <div className="result-meta">
                             <span>Status: {formatStatus(result.status ?? "Unavailable")}</span>
                             {result.claim_version != null && <span>Claim v{result.claim_version}</span>}
                             {result.proposal_version != null && <span>Proposal v{result.proposal_version}</span>}
                             {result.latency_ms != null && <span>{result.latency_ms} ms</span>}
                           </div>
-                          {result.decision === "COVERED" && result.payout_amount != null && (
+                          {result.rationale && <p className="rationale-copy">{result.rationale}</p>}
+                        </li>
+                        {result.decision === "COVERED" && result.payout_amount != null && (
+                          <li className="thread-entry">
+                            <h5>Payout estimate</h5>
                             <div className="payout-summary">
                               <div><span>Recommended payout</span><strong>{inr(result.payout_amount)}</strong></div>
                               <div><span>Claimed amount</span><strong>{inr(selected.claimed_amount)}</strong></div>
                             </div>
-                          )}
-                          {result.rationale && <p className="rationale-copy">{result.rationale}</p>}
-                          {(result.missing_documents ?? []).length > 0 && (
-                            <div className="result-detail">
-                              <span className="section-label">Missing documents</span>
-                              <ul className="tag-list">
-                                {(result.missing_documents ?? []).map((document) => <li key={document}>{formatStatus(document)}</li>)}
-                              </ul>
-                            </div>
-                          )}
-                          {(result.fraud_indicators ?? []).length > 0 && (
-                            <div className="result-detail">
-                              <span className="section-label">Fraud indicators</span>
-                              <ul className="tag-list tag-list-risk">
-                                {(result.fraud_indicators ?? []).map((indicator) => <li key={indicator}>{formatStatus(indicator)}</li>)}
-                              </ul>
-                            </div>
-                          )}
-                          {result.primary_clause && (
-                            <p className="primary-clause"><span className="section-label">Primary clause</span>{result.primary_clause}</p>
-                          )}
-                        </li>
+                          </li>
+                        )}
+                        {(result.missing_documents ?? []).length > 0 && (
+                          <li className="thread-entry">
+                            <h5>Missing documents</h5>
+                            <ul className="tag-list">
+                              {(result.missing_documents ?? []).map((document) => <li key={document}>{formatStatus(document)}</li>)}
+                            </ul>
+                          </li>
+                        )}
+                        {(result.fraud_indicators ?? []).length > 0 && (
+                          <li className="thread-entry">
+                            <h5>Fraud indicators</h5>
+                            <ul className="tag-list tag-list-risk">
+                              {(result.fraud_indicators ?? []).map((indicator) => <li key={indicator}>{formatStatus(indicator)}</li>)}
+                            </ul>
+                          </li>
+                        )}
+                        {result.primary_clause && (
+                          <li className="thread-entry">
+                            <h5>Primary clause</h5>
+                            <p className="primary-clause">{result.primary_clause}</p>
+                          </li>
+                        )}
                         {result.citation_snapshots && result.citation_snapshots.length > 0 ? (
                           <li className="thread-entry citations">
-                            <span className="section-label">Supporting policy wording</span>
+                            <h5>Supporting policy wording</h5>
                             {result.citation_snapshots.map((citation) => (
                               <details key={citation.clause_id} className="citation">
                                 <summary>
                                   <span>{citation.clause_id}{citation.title ? ` · ${citation.title}` : ""}</span>
-                                  <span className="citation-toggle">View wording</span>
+                                  <span className="citation-chevron" aria-hidden="true" />
                                 </summary>
                                 <p>{citation.text}</p>
                                 <p className="citation-meta">
@@ -1017,29 +1108,32 @@ export default function App() {
                           <span>{usageLine(result)}</span>
                         </li>
                       </ol>
-                    </WorkflowSection>
-                  )}
-
-                  {approval && (phase === "awaiting_approval" || phase === "submitting") && (
-                    <WorkflowSection
-                      key={approval.proposalVersion}
-                      title="Decision gate"
-                      summary={<span className="version-pill">
+                    ) : <p className="muted-copy">{busy ? "The agent is preparing a recommendation." : "A recommendation is unavailable for this run."}</p>,
+                  },
+                  {
+                    id: "decision",
+                    title: "Decision gate",
+                    summary: review ? (
+                      <span className="status-pill status-awaiting-approval">
                         {phase === "submitting" ? "Submitting" : "Approval required"}
-                      </span>}
-                      open
-                    >
-                      <ol className="workflow-body section-thread" aria-label="Decision review steps">
+                      </span>
+                    ) : phase === "done" ? "Run finished" : busy ? "Waiting for proposal" : "No pending approval",
+                    body: review ? (
+                      <ol className="section-thread" aria-label="Decision review steps">
                         <li className="thread-entry approval-summary">
-                          Proposal v{approval.proposalVersion ?? "?"} under review
-                          {approval.claimVersion != null && ` · claim v${approval.claimVersion}`}.
-                          {result?.decision ? ` Recommendation: ${result.decision}` : ""}
-                          {result?.payout_amount != null && result.decision === "COVERED"
-                            ? ` · payout ${inr(result.payout_amount)}` : ""}
+                          <h5>Review the proposal</h5>
+                          <p>
+                            Proposal v{review.proposalVersion ?? "?"} under review
+                            {review.claimVersion != null && ` · claim v${review.claimVersion}`}.
+                            {result?.decision ? ` Recommendation: ${formatStatus(result.decision)}` : ""}
+                            {result?.payout_amount != null && result.decision === "COVERED"
+                              ? ` · payout ${inr(result.payout_amount)}` : ""}
+                          </p>
                         </li>
-                        <li className="thread-entry review-fields">
+                        <li className="thread-entry">
+                          <h5>Add review details</h5>
                           <label className="field" htmlFor="review-note">
-                            Note{approval.proposalVersion != null ? " (required for edit or rejection)" : ""}
+                            Note{review.proposalVersion != null ? " (required for edit or rejection)" : ""}
                             <textarea id="review-note" value={note} onChange={(e) => setNote(e.target.value)} rows={3} />
                           </label>
                           <label className="field" htmlFor="payout-override">
@@ -1047,22 +1141,25 @@ export default function App() {
                             <input id="payout-override" type="number" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} inputMode="numeric" />
                           </label>
                         </li>
-                        <li className="thread-entry decision-actions">
-                          <button type="button" className="button button-primary" onClick={() => decide("approve")} disabled={phase === "submitting"}>
-                            {phase === "submitting" ? "Submitting…" : "Approve"}
-                          </button>
-                          <button type="button" className="button button-secondary" onClick={() => decide("edit")} disabled={phase === "submitting"}>
-                            Approve with edit
-                          </button>
-                          <button type="button" className="button button-danger" onClick={() => decide("reject")} disabled={phase === "submitting"}>
-                            Reject
-                          </button>
+                        <li className="thread-entry">
+                          <h5>Record a decision</h5>
+                          <div className="decision-actions">
+                            <button type="button" className="button button-primary" onClick={() => decide("approve")} disabled={phase === "submitting"}>
+                              {phase === "submitting" ? "Submitting…" : "Approve"}
+                            </button>
+                            <button type="button" className="button button-secondary" onClick={() => decide("edit")} disabled={phase === "submitting"}>
+                              Approve with edit
+                            </button>
+                            <button type="button" className="button button-danger" onClick={() => decide("reject")} disabled={phase === "submitting"}>
+                              Reject
+                            </button>
+                          </div>
                         </li>
                       </ol>
-                    </WorkflowSection>
-                  )}
-                </ol>
-              </section>
+                    ) : <p className="muted-copy">{busy ? "Review controls will appear when a proposal requires approval." : "There is no proposal awaiting approval."}</p>,
+                  },
+                ]}
+              />
             )}
 
           </>

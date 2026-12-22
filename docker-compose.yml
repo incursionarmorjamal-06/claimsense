@@ -146,6 +146,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       JWT_TTL_SECONDS: ${JWT_TTL_SECONDS:-300}
       SIMULATED_AUTH_ENABLED: ${SIMULATED_AUTH_ENABLED:-false}
+      SIMULATED_REVIEWER_ROLE: ${SIMULATED_REVIEWER_ROLE:-reviewer}
+      SIMULATED_CLAIM_IDS: ${SIMULATED_CLAIM_IDS:-}
+      SIMULATED_PAYOUT_LIMIT: ${SIMULATED_PAYOUT_LIMIT:-500000}
       AUTH_DEFAULT_ADMIN_ENABLED: ${AUTH_DEFAULT_ADMIN_ENABLED:-false}
       AUTH_BOOTSTRAP_REVIEWER_ID: ${AUTH_BOOTSTRAP_REVIEWER_ID:-handler}
       AUTH_BOOTSTRAP_ROLE: ${AUTH_BOOTSTRAP_ROLE:-reviewer}
@@ -160,7 +163,7 @@ services:
       LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-local}
       LANGFUSE_RELEASE: ${CLAIMSENSE_IMAGE_TAG:-local}
     volumes:
-      - runtime-data:/data:ro
+      - runtime-data:/data
     ports:
       - "${API_BIND_ADDRESS:-127.0.0.1}:${API_PUBLISHED_PORT:-8000}:8000"
     depends_on:
@@ -244,6 +247,23 @@ services:
       dockerfile: Dockerfile
     ports:
       - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PUBLISHED_PORT:-5173}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  mobile:
+    image: claimsense-mobile:${CLAIMSENSE_IMAGE_TAG:-local}
+    build:
+      context: ./mobile
+      dockerfile: Dockerfile
+    ports:
+      - "${MOBILE_BIND_ADDRESS:-127.0.0.1}:${MOBILE_PUBLISHED_PORT:-8091}:8080"
     depends_on:
       backend:
         condition: service_healthy

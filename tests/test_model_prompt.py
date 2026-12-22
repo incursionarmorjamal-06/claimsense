@@ -89,7 +89,7 @@ def test_env_selected_chat_model_uses_the_structured_openai_request(monkeypatch)
     )
     monkeypatch.setattr(observability, "_configured_client", lambda: trace_client)
     run = observability.start_run_trace("synthetic-test-thread", mode="assessment")
-    with run.activate():
+    with run.activate(), observability.assessment_span(offline=False):
         assessment, usage = asyncio.run(llm.assess(
             {"claim": {"product": "MOTOR", "claimant_statement": "trace privacy canary"}},
             [{"clause_id": "MOTOR-2.1"}],
@@ -117,9 +117,11 @@ def test_env_selected_chat_model_uses_the_structured_openai_request(monkeypatch)
     assert usage["total_tokens"] == 20
     assert usage["usage_status"] == "measured"
     assert offline_usage["attempts"] == blocked_usage["attempts"] == 0
-    generation, parent = exporter.get_finished_spans()
+    generation, assessment_span, root = exporter.get_finished_spans()
     assert generation.name == "llm.provider.complete"
-    assert generation.parent == parent.context
+    assert generation.parent == assessment_span.context
+    assert assessment_span.name == "llm.assessment"
+    assert assessment_span.parent == root.context
     assert generation.attributes["langfuse.observation.type"] == "generation"
     assert generation.attributes["langfuse.observation.model.name"] == config.model
     assert json.loads(generation.attributes["langfuse.observation.usage_details"]) == {
@@ -128,6 +130,8 @@ def test_env_selected_chat_model_uses_the_structured_openai_request(monkeypatch)
     assert json.loads(generation.attributes["langfuse.observation.cost_details"]) == {
         "total": usage["cost_usd"],
     }
-    assert "langfuse.observation.input" not in generation.attributes
-    assert "langfuse.observation.output" not in generation.attributes
-    assert "trace privacy canary" not in str(generation.attributes)
+    assert json.loads(generation.attributes["langfuse.observation.input"]) == {"model": config.model}
+    assert json.loads(generation.attributes["langfuse.observation.output"]) == {"status": "completed"}
+    assert all("trace privacy canary" not in str(span.attributes)
+               and "Accidental damage is covered." not in str(span.attributes)
+               for span in (generation, assessment_span, root))

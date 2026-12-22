@@ -22,9 +22,14 @@ from backend.app.approval.service import ReviewError
 from backend.app.auth import AuthReviewer, can_access_claims, get_current_reviewer
 from backend.app.contracts import ApprovalIn, ClaimDetail, ClaimSummary, TriageResult, TriageStatus
 from backend.app.guards.guardrails import screen_claimant_text
-from backend.app.observability import start_run_trace
+from backend.app.observability import RunStatus, start_run_trace
 
 router = APIRouter()
+assessment_router = APIRouter()
+
+
+def evaluation_profile() -> bool:
+    return os.environ.get("CLAIMSENSE_PROFILE", "interactive").lower() == "evaluation"
 
 _mcp_read = McpClient()
 _running: dict[str, asyncio.Task] = {}
@@ -374,8 +379,13 @@ async def _execute(g, thread_id: str, initial: dict | Command | None, *,
             )
         else:
             await _publish(thread_id, "done", result.model_dump())
+        trace_status: RunStatus = "completed"
+        if result.status == "halted":
+            trace_status = "stopped"
+        elif result.status == "awaiting_approval" and snap.next:
+            trace_status = "awaiting_approval"
         trace.finish(
-            status="stopped" if result.status == "halted" else "completed",
+            status=trace_status,
             latency_ms=result.latency_ms,
             tokens=result.tokens,
             cost_usd=result.cost_usd,
@@ -449,9 +459,9 @@ def _stream(thread_id: str, cursor: int = 0, snapshot: dict | None = None) -> St
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-@router.post("/claims/{claim_id}/triage/run", response_model=TriageResult)
+@assessment_router.post("/claims/{claim_id}/triage/run", response_model=TriageResult)
 async def triage_run(claim_id: str, request: Request):
-    if os.environ.get("CLAIMSENSE_PROFILE", "interactive").lower() != "evaluation":
+    if not evaluation_profile():
         raise HTTPException(404, "assessment endpoint unavailable")
     reviewer = await get_current_reviewer(request)
     _require_claim_access(reviewer, claim_id)
@@ -736,3 +746,6 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
             _reviewing.discard(thread_id)
     await _launch(request.app.state.graph, thread_id, Command(resume=resume))
     return _stream(thread_id, cursor)
+
+
+router.include_router(assessment_router)

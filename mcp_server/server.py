@@ -103,6 +103,30 @@ def _project(row: dict, fields: tuple[str, ...]) -> dict:
     return {key: row[key] for key in fields if key in row}
 
 
+def _claim_allowed(claim_id: str, allowed: frozenset[str]) -> bool:
+    for pattern in allowed:
+        if pattern.endswith("*"):
+            if claim_id.startswith(pattern[:-1]):
+                return True
+        elif claim_id == pattern:
+            return True
+    return False
+
+
+def _claim_id_allowed_sql(allowed: frozenset[str]) -> tuple[str, list[str | list[str]]]:
+    exact = sorted(p for p in allowed if "*" not in p)
+    prefixes = sorted(p[:-1] for p in allowed if p.endswith("*"))
+    clauses = []
+    params: list[str | list[str]] = []
+    if exact:
+        clauses.append("claim_id = ANY(%s)")
+        params.append(exact)
+    for prefix in prefixes:
+        clauses.append("claim_id LIKE %s")
+        params.append(prefix + "%")
+    return " OR ".join(clauses) if clauses else "FALSE", params
+
+
 class ClaimEvidence:
     def __init__(self, data_dir: Path, allowed_claims: frozenset[str]):
         self.data_dir = data_dir
@@ -115,7 +139,7 @@ class ClaimEvidence:
             raise _error("evidence_unavailable", retryable=True) from exc
 
     def claim(self, claim_id: str) -> dict:
-        if claim_id not in self.allowed_claims:
+        if not _claim_allowed(claim_id, self.allowed_claims):
             raise _error("claim_unavailable")
         for row in self.rows("claims.json"):
             if row["claim_id"] == claim_id:
@@ -126,7 +150,7 @@ class ClaimEvidence:
     def open_claims(self) -> list[dict]:
         return [
             row for row in self.rows("claims.json")
-            if row["claim_id"] in self.allowed_claims and row["status"] == "open"
+            if _claim_allowed(row["claim_id"], self.allowed_claims) and row["status"] == "open"
         ]
 
     def policies_for(self, policy_number: str) -> list[dict]:
@@ -144,7 +168,7 @@ class PostgresClaimEvidence(ClaimEvidence):
         self.dsn = dsn
 
     def claim(self, claim_id: str) -> dict:
-        if claim_id not in self.allowed_claims:
+        if not _claim_allowed(claim_id, self.allowed_claims):
             raise _error("claim_unavailable")
         with psycopg.connect(self.dsn, connect_timeout=5) as db:
             row = db.execute("SELECT payload FROM claims WHERE claim_id=%s", (claim_id,)).fetchone()
@@ -153,13 +177,13 @@ class PostgresClaimEvidence(ClaimEvidence):
         return dict(row[0])
 
     def open_claims(self) -> list[dict]:
+        clause, params = _claim_id_allowed_sql(self.allowed_claims)
         with psycopg.connect(self.dsn, connect_timeout=5) as db:
-            return [
-                dict(payload) for (payload,) in db.execute(
-                    "SELECT payload FROM claims WHERE status='open' AND claim_id=ANY(%s) ORDER BY claim_id",
-                    (sorted(self.allowed_claims),),
-                )
-            ]
+            rows = db.execute(
+                f"SELECT payload FROM claims WHERE status='open' AND ({clause})",
+                params,
+            ).fetchall()
+        return [dict(payload) for (payload,) in rows]
 
     def policies_for(self, policy_number: str) -> list[dict]:
         with psycopg.connect(self.dsn, connect_timeout=5) as db:

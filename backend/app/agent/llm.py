@@ -808,6 +808,7 @@ async def assess(
                 generation["usage_details"] = usage_details
             if cost is not None and math.isfinite(cost) and cost >= 0:
                 generation["cost_details"] = {"total": cost}
+            generation["output"] = {"status": "completed"}
     except asyncio.CancelledError:
         raise
     except (asyncio.TimeoutError, httpx.TimeoutException):

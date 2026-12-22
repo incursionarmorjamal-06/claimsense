@@ -190,7 +190,12 @@ def test_valid_assessment_response_is_scored(monkeypatch, tmp_path):
         def read(self):
             return response_body
 
-    monkeypatch.setattr(harness.urllib.request, "urlopen", lambda *args, **kwargs: FakeResponse())
+    def fake_urlopen(request, *, timeout):
+        assert request.get_header("Authorization") == "Bearer local-evaluation-test"
+        return FakeResponse()
+
+    monkeypatch.setenv("CLAIMSENSE_EVAL_TOKEN", "local-evaluation-test")
+    monkeypatch.setattr(harness.urllib.request, "urlopen", fake_urlopen)
 
     report = harness.run("http://unused", golden=golden)
 

@@ -1,6 +1,7 @@
 """Privacy-minimized Langfuse tracing and evaluation scores."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import math
@@ -13,7 +14,20 @@ from typing import Any, Literal, Protocol, cast
 
 from langfuse import get_client
 
+_graph_interrupt: type[Exception]
+try:
+    from langgraph.errors import GraphInterrupt
+    _graph_interrupt = GraphInterrupt
+except ImportError:  # the MCP image does not install langgraph; interrupts cannot occur there
+    class _UnavailableGraphInterrupt(Exception):
+        pass
+
+    _graph_interrupt = _UnavailableGraphInterrupt
+
 logger = logging.getLogger(__name__)
+
+RunStatus = Literal["completed", "awaiting_approval", "stopped", "failed"]
+RetrievalMode = Literal["hybrid", "bm25", "legacy_bm25"]
 
 
 class Observation(Protocol):
@@ -24,6 +38,7 @@ class Observation(Protocol):
         as_type: Literal["span", "generation"],
         metadata: dict[str, str],
         model: str | None = None,
+        input: dict[str, str] | None = None,
     ) -> Observation: ...
 
     def update(
@@ -49,6 +64,7 @@ class TraceClient(Protocol):
         as_type: Literal["span", "generation"],
         metadata: dict[str, str],
         model: str | None = None,
+        input: dict[str, str] | None = None,
     ) -> Observation: ...
 
     def create_score(
@@ -80,7 +96,7 @@ class RunTrace:
     def finish(
         self,
         *,
-        status: Literal["completed", "stopped", "failed"],
+        status: RunStatus,
         latency_ms: int | None = None,
         tokens: int | None = None,
         cost_usd: float | None = None,
@@ -102,7 +118,7 @@ class RunTrace:
 
         try:
             self._observation.update(
-                output={"status": status},
+                output={"status": status, "usage_status": usage_status},
                 metadata=metadata,
                 level="ERROR" if status == "failed" else "DEFAULT",
                 status_message="triage_failed" if status == "failed" else None,
@@ -133,6 +149,7 @@ def _observation(
     metadata: dict[str, str],
     model: str | None = None,
     trace_id: str | None = None,
+    input: dict[str, str] | None = None,
 ) -> Iterator[dict[str, Any]]:
     observation: Observation | None = None
     try:
@@ -144,20 +161,32 @@ def _observation(
                 )
         elif (parent := _run_observation.get()) is not None:
             if model is None:
-                observation = parent.start_observation(name=name, as_type="span", metadata=metadata)
+                observation = parent.start_observation(
+                    name=name, as_type="span", metadata=metadata, input=input,
+                )
             else:
                 observation = parent.start_observation(
                     name=name, as_type="generation", metadata=metadata, model=_model_label(model),
+                    input=input,
                 )
     except Exception as exc:
         _report_export_error("start observation", exc)
     updates: dict[str, Any] = {}
+    token = _run_observation.set(observation) if observation is not None else None
     try:
         yield updates
+    except _graph_interrupt:
+        updates["output"] = {"status": "awaiting_approval"}
+        raise
+    except asyncio.CancelledError:
+        updates["output"] = {"status": "stopped"}
+        raise
     except BaseException:
-        updates.update(level="ERROR", status_message="operation_failed")
+        updates.update(output={"status": "failed"}, level="ERROR", status_message="operation_failed")
         raise
     finally:
+        if token is not None:
+            _run_observation.reset(token)
         if observation is not None:
             try:
                 if updates:
@@ -171,14 +200,25 @@ def _observation(
                     _report_export_error("end observation", exc)
 
 
-def assessment_span():
-    return _observation(name="llm.assessment", metadata={})
+def triage_stage(name: str):
+    return _observation(name=name, metadata={}, input={"stage": name})
+
+
+def retrieval_span(*, ranking: RetrievalMode):
+    return _observation(name="retrieve_clauses", metadata={}, input={"ranking": ranking})
+
+
+def assessment_span(*, offline: bool):
+    return _observation(
+        name="llm.assessment", metadata={}, input={"mode": "offline" if offline else "live"},
+    )
 
 
 def model_generation(model: str):
     return _observation(
         name="llm.provider.complete", model=model,
         metadata={"provider_attempted": "true"},
+        input={"model": _model_label(model)},
     )
 
 
@@ -249,6 +289,7 @@ def start_run_trace(run_id: str, *, mode: Literal["interactive", "assessment"]) 
             name="claimsense-triage",
             as_type="span",
             trace_context={"trace_id": trace_id},
+            input={"workflow": "claim_triage", "mode": mode},
             metadata={
                 "workflow": "claim_triage",
                 "mode": mode,

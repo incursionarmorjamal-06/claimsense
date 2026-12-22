@@ -16,11 +16,15 @@ The API uses the Langfuse Python SDK's manual observation API. Do not install
 automatic LangGraph callbacks or decorators that capture full inputs, outputs
 or exceptions. Each run gets a stable opaque trace ID derived from its
 randomized run ID. Trace metadata is limited to workflow/mode, configured model,
-completion status, usage status, latency, token count and cost. An assessment
-span records whether the adapter attempted the provider and the assessment
-status. A native generation records the model, provider-reported input/output
-tokens and the application-calculated USD cost when available. Offline and
-pre-call stops generate no provider observation. Export excludes claimant
+completion status, usage status, latency, token count and cost. Each executed
+triage stage has a timed observation with an allowlisted outcome. Approval
+interrupts appear as `awaiting_approval`. Retrieval shows the ranking mode
+(`hybrid`, `bm25`, or `legacy_bm25`), outcome, and returned hit count on success.
+The assessment span records whether the adapter attempted the provider and the
+assessment status. The nested native generation records the model,
+provider-reported input/output tokens and the application-calculated USD cost
+when available. Offline and pre-call stops generate no provider observation.
+Export excludes retrieval queries, claimant
 inputs, model outputs, claim/person IDs, policy text, prompts, tool payloads
 and graph state.
 

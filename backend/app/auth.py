@@ -153,6 +153,46 @@ async def ensure_bootstrap_reviewer() -> None:
         )
 
 
+async def ensure_simulated_reviewers() -> None:
+    """Provision simulated-auth reviewers so approval commits resolve them."""
+    if os.environ.get("SIMULATED_AUTH_ENABLED", "false").lower() != "true":
+        return
+    reviewer_ids = [
+        value.strip().lower()
+        for value in os.environ.get("SIMULATED_REVIEWER_IDS", "").split(",")
+        if value.strip()
+    ]
+    if not reviewer_ids:
+        return
+    role = os.environ.get("SIMULATED_REVIEWER_ROLE", "reviewer").strip().lower()
+    if role not in APP_ROLES:
+        role = "reviewer"
+    organization = os.environ.get("AUTH_BOOTSTRAP_ORGANIZATION", "Aster")
+    claim_ids = [
+        value.strip()
+        for value in os.environ.get("SIMULATED_CLAIM_IDS", "").split(",")
+        if value.strip()
+    ]
+    placeholder = hash_password(secrets.token_urlsafe(24))
+    async with await _journal() as db:
+        for reviewer_id in reviewer_ids:
+            await db.execute(
+                """INSERT INTO reviewers
+                   (reviewer_id,password_hash,organization,role,enabled,claim_ids,action_kinds,payout_limit)
+                   VALUES (%s,%s,%s,%s,true,%s,
+                           ARRAY['record_decision']::text[],%s)
+                   ON CONFLICT (reviewer_id) DO UPDATE SET
+                       organization=EXCLUDED.organization,
+                       role=EXCLUDED.role,
+                       claim_ids=EXCLUDED.claim_ids,
+                       action_kinds=EXCLUDED.action_kinds,
+                       payout_limit=EXCLUDED.payout_limit,
+                       updated_at=now()""",
+                (reviewer_id, placeholder, organization, role, claim_ids,
+                 int(os.environ.get("SIMULATED_PAYOUT_LIMIT", "500000"))),
+            )
+
+
 async def get_reviewer(reviewer_id: str) -> AuthReviewer | None:
     async with await _journal() as db:
         row = await (await db.execute(

@@ -1,0 +1,172 @@
+{
+  "claim_id": "CLM-20260013",
+  "browser": "159.0.8154.113",
+  "bad_password_status": 401,
+  "unauthenticated_approval_status": 401,
+  "approved_through_ui": true,
+  "recorded_in_ui": true,
+  "duplicate_approval_status": 200,
+  "duplicate_returned_same_action": true,
+  "page_errors": [],
+  "streamed_triage": [
+    {
+      "event": "status",
+      "thread_id": "f83101f0320b4f96",
+      "run_id": "f83101f0320b4f96",
+      "node": "start"
+    },
+    {
+      "event": "status",
+      "thread_id": "f83101f0320b4f96",
+      "node": "load_claim"
+    },
+    {
+      "event": "status",
+      "thread_id": "f83101f0320b4f96",
+      "node": "screen_input"
+    },
+    {
+      "event": "guard",
+      "code": "instruction_like"
+    },
+    {
+      "event": "guard",
+      "code": "pii_email"
+    },
+    {
+      "event": "guard",
+      "code": "pii_phone"
+    },
+    {
+      "event": "status",
+      "thread_id": "f83101f0320b4f96",
+      "node": "fraud_check"
+    },
+    {
+      "event": "status",
+      "thread_id": "f83101f0320b4f96",
+      "node": "retrieve_clauses"
+    },
+    {
+      "event": "evidence"
+    },
+    {
+      "event": "evidence"
+    },
+    {
+      "event": "evidence"
+    },
+    {
+      "event": "evidence"
+    },
+    {
+      "event": "evidence"
+    },
+    {
+      "event": "status",
+      "thread_id": "f83101f0320b4f96",
+      "node": "assess"
+    },
+    {
+      "event": "status",
+      "thread_id": "f83101f0320b4f96",
+      "node": "settle"
+    },
+    {
+      "event": "status",
+      "thread_id": "f83101f0320b4f96",
+      "node": "validate_output"
+    },
+    {
+      "event": "decision",
+      "thread_id": "f83101f0320b4f96",
+      "run_id": "f83101f0320b4f96",
+      "claim_id": "CLM-20260013",
+      "claim_version": 1,
+      "proposal_version": 1,
+      "action_id": null,
+      "delivery_state": null,
+      "status": "awaiting_approval",
+      "decision": "COVERED",
+      "primary_clause": "TRAVEL-2.1",
+      "payout_amount": 107000,
+      "tokens": 0,
+      "cost_usd": 0,
+      "usage_status": "offline",
+      "latency_ms": 1153
+    },
+    {
+      "event": "approval_required",
+      "thread_id": "f83101f0320b4f96",
+      "claim_version": 1,
+      "proposal_version": 1
+    }
+  ],
+  "streamed_approval": [
+    {
+      "event": "status",
+      "thread_id": "f83101f0320b4f96",
+      "node": "approval_gate"
+    },
+    {
+      "event": "status",
+      "thread_id": "f83101f0320b4f96",
+      "node": "act"
+    },
+    {
+      "event": "decision",
+      "thread_id": "f83101f0320b4f96",
+      "run_id": "f83101f0320b4f96",
+      "claim_id": "CLM-20260013",
+      "claim_version": 1,
+      "proposal_version": 1,
+      "action_id": "676e149a96714841bcfbc15b86fe7fbb",
+      "delivery_state": "PENDING",
+      "status": "recorded",
+      "decision": "COVERED",
+      "primary_clause": "TRAVEL-2.1",
+      "payout_amount": 107000,
+      "tokens": 0,
+      "cost_usd": 0,
+      "usage_status": "offline",
+      "latency_ms": 1270
+    },
+    {
+      "event": "done",
+      "thread_id": "f83101f0320b4f96",
+      "run_id": "f83101f0320b4f96",
+      "claim_id": "CLM-20260013",
+      "claim_version": 1,
+      "proposal_version": 1,
+      "action_id": "676e149a96714841bcfbc15b86fe7fbb",
+      "delivery_state": "PENDING",
+      "status": "recorded",
+      "decision": "COVERED",
+      "primary_clause": "TRAVEL-2.1",
+      "payout_amount": 107000,
+      "tokens": 0,
+      "cost_usd": 0,
+      "usage_status": "offline",
+      "latency_ms": 1270
+    }
+  ],
+  "payout_persistence": {
+    "outcome_count": 1,
+    "outbox_status": "PENDING",
+    "consumed_approvals": 1,
+    "amount_inr": 107000,
+    "delivery_attempts": 0,
+    "receipt_present": false,
+    "initial_dispatcher_error": "ModuleNotFoundError: No module named 'langgraph'",
+    "recovery": {
+      "dispatcher_image": "sha256:4d958afadaee15eb45657a428793607772197cf6758b10456c4c86ba776200e3",
+      "image_method": "Original dispatcher image with locked packages copied from the tested backend image after the standard rebuild timed out",
+      "action_id": "676e149a96714841bcfbc15b86fe7fbb",
+      "outbox_status": "SUCCEEDED",
+      "delivery_attempts": 1,
+      "successful_delivery_events": 1,
+      "consumed_approvals": 1,
+      "receipt_present": true
+    }
+  }
+}

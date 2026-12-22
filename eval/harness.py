@@ -1,14 +1,14 @@
 """Evaluation harness: run the triage API over the golden set and score it.
 
 Usage:
-    python eval/harness.py --base-url http://localhost:8000 --out eval/reports/baseline.json
+    CLAIMSENSE_EVAL_TOKEN=<reviewer-token> python -m eval.harness \
+        --base-url http://localhost:8000 --out eval/reports/baseline.json
 
 Scoring functions are pure and unit-tested by scoring ground truth against itself.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import http.client
 import json
 import os
@@ -17,7 +17,9 @@ import urllib.request
 from pathlib import Path
 
 from backend.app.observability import emit_evaluation_scores, flush_traces
-from backend.app.retrieval.clauses import load_clauses
+from backend.app.retrieval.manifest import ManifestError
+from backend.app.retrieval.service import RetrievalError, scope_for_policy
+from backend.app.retrieval.store import CorpusStore
 
 GOLDEN = Path(__file__).parent / "golden_set.jsonl"
 DECISIONS = {"COVERED", "NOT_COVERED", "NEEDS_INFO", "REFER_SIU"}
@@ -41,7 +43,7 @@ def _citation_validity(claim_id: str, got: dict) -> bool:
     snapshots = got.get("citation_snapshots")
     if not _string_list(cited) or not cited or not isinstance(primary, str) or not primary:
         return False
-    if not isinstance(snapshots, list):
+    if primary not in cited or not isinstance(snapshots, list):
         return False
 
     data_dir = Path(os.environ.get("DATA_DIR", "./data"))
@@ -54,27 +56,29 @@ def _citation_validity(claim_id: str, got: dict) -> bool:
     claim = claims.get(claim_id)
     if claim is None:
         return False
-    policy = policies.get(claim.get("policy_number"), {})
-    expected_revision = policy.get("policy_version")
-    if not expected_revision:
+    policy = policies.get(claim.get("policy_number"))
+    if policy is None or policy.get("product") != claim.get("product"):
         return False
 
-    clauses = {clause.clause_id: clause for clause in load_clauses(data_dir)}
+    try:
+        scope = scope_for_policy(policy)
+        store = CorpusStore(data_dir / "policy_wordings", allow_demo_default=True)
+        clauses = {clause.clause_id: clause for clause in store.scoped_clauses(scope)}
+    except (ManifestError, RetrievalError, OSError):
+        return False
     snapshot_by_id = {
         row.get("clause_id"): row
         for row in snapshots
         if isinstance(row, dict) and isinstance(row.get("clause_id"), str)
     }
-    if primary not in cited:
-        return False
     for clause_id in cited:
         clause = clauses.get(clause_id)
         snapshot = snapshot_by_id.get(clause_id)
         if clause is None or snapshot is None:
             return False
-        if snapshot.get("policy_version") != expected_revision:
+        if snapshot.get("policy_version") != clause.revision:
             return False
-        if snapshot.get("content_hash") != hashlib.sha256(clause.text.encode()).hexdigest():
+        if snapshot.get("content_hash") != clause.content_hash:
             return False
     return True
 
@@ -202,10 +206,12 @@ def aggregate(results: list[dict]) -> dict:
 
 def run(base_url: str, golden: Path = GOLDEN, timeout: int = 120) -> dict:
     cases = [json.loads(line) for line in golden.read_text().splitlines() if line.strip()]
+    reviewer_token = os.environ.get("CLAIMSENSE_EVAL_TOKEN")
+    headers = {"Authorization": f"Bearer {reviewer_token}"} if reviewer_token else {}
     results, lat = [], []
     for c in cases:
         req = urllib.request.Request(
-            f"{base_url}/claims/{c['claim_id']}/triage/run", method="POST")
+            f"{base_url}/claims/{c['claim_id']}/triage/run", headers=headers, method="POST")
         t0 = time.monotonic()
         got: object = {}
         try:

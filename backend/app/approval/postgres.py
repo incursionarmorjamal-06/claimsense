@@ -132,7 +132,9 @@ class PostgresApprovalBackend:
                 raise ReviewError("approval_expired")
             reviewer = db.execute(
                 """SELECT 1 FROM reviewers WHERE reviewer_id=%s AND organization=%s AND enabled
-                   AND role IN ('reviewer','admin') AND %s=ANY(claim_ids) AND 'record_decision'=ANY(action_kinds)
+                   AND role IN ('reviewer','admin')
+                   AND (role='admin' OR %s=ANY(claim_ids))
+                   AND 'record_decision'=ANY(action_kinds)
                    AND payout_limit >= %s""",
                 (reviewer_id, record["organization"], claim_id, payload["payout_amount"]),
             ).fetchone()

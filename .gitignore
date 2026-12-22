@@ -7,6 +7,8 @@ node_modules/
 frontend/dist/
 frontend/coverage/
 frontend/*.tsbuildinfo
+mobile/dist/
+mobile/*.tsbuildinfo
 eval/reports/*.json
 !eval/reports/.gitkeep
 coverage.xml

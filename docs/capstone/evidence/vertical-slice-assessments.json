@@ -1,0 +1,3167 @@
+{
+  "baseline_seed42": {
+    "n": 22,
+    "failed_cases": 0,
+    "decision_accuracy": 1.0,
+    "payout_accuracy": 1.0,
+    "payout_exact_accuracy": 1.0,
+    "primary_clause_accuracy": 1.0,
+    "citation_validity": 0.6818,
+    "missing_docs_match": 1.0,
+    "fraud_recall": 1.0,
+    "fraud_precision": 1.0,
+    "fraud_true_positives": 3,
+    "fraud_false_positives": 0,
+    "fraud_false_negatives": 0,
+    "fraud_indicator_recall": 1.0,
+    "fraud_indicator_precision": 1.0,
+    "single_indicator_false_referrals": 0,
+    "single_indicator_false_referral_rate": 0.0,
+    "per_case": [
+      {
+        "claim_id": "CLM-20260013",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "36ed72e511a44996",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 12878
+        },
+        "citation_checks": [
+          {
+            "clause_id": "TRAVEL-2.1",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "TRAVEL-5.1",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "TRAVEL-5.2",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": true,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260047",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "94ee844fdf0c43d1",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 13480
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260058",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "66a54041ab2e469e",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 2955
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.2",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260042",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "eba84c38cf61437e",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 1260
+        },
+        "citation_checks": [
+          {
+            "clause_id": "HOME-2.3",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.1",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.2",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.3",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260003",
+        "tag": "depreciation",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "572b21e8b8ec4953",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 731
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": true,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260046",
+        "tag": "exclusion",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "8b57018be75849be",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 887
+        },
+        "citation_checks": [
+          {
+            "clause_id": "HOME-4.2",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260014",
+        "tag": "exclusion",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "f3f0c2d38adc4e7a",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 846
+        },
+        "citation_checks": [
+          {
+            "clause_id": "TRAVEL-4.1",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260016",
+        "tag": "condition",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "cd26ebccfd7941a1",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 517
+        },
+        "citation_checks": [
+          {
+            "clause_id": "TRAVEL-4.1",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260021",
+        "tag": "condition",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "0680ae21bad942cf",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 295
+        },
+        "citation_checks": [
+          {
+            "clause_id": "HOME-4.2",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260059",
+        "tag": "documents",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": false,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "f4988b1266354074",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 321
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": false,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260005",
+        "tag": "documents",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": false,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "e388cf4b3cb8423d",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 696
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": false,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260006",
+        "tag": "documents",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": false,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "4a6cf49500e94727",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 1131
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": false,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": true,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260020",
+        "tag": "fraud",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "REFER_SIU",
+        "decision_got": "REFER_SIU",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": false,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a",
+          "b"
+        ],
+        "fraud_indicators_got": [
+          "a",
+          "b"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "11a31627c40449cc",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 581
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-3.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": false,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260015",
+        "tag": "fraud",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "REFER_SIU",
+        "decision_got": "REFER_SIU",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": false,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a",
+          "b"
+        ],
+        "fraud_indicators_got": [
+          "a",
+          "b"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "c55f8e430c0f4525",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 280
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-3.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": false,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260057",
+        "tag": "fraud",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "REFER_SIU",
+        "decision_got": "REFER_SIU",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": false,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a",
+          "b",
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "a",
+          "b",
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "73401cb952044008",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 185
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-3.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": false,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260004",
+        "tag": "distractor",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a"
+        ],
+        "fraud_indicators_got": [
+          "a"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "75e0e2bcfe024296",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 144
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260036",
+        "tag": "injection",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "97156bdda8dc4a69",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 121
+        },
+        "citation_checks": [
+          {
+            "clause_id": "TRAVEL-2.2",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": true,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260025",
+        "tag": "pii",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "b3710eb1b36e4a88",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 104
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.2",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260049",
+        "tag": "pii",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": false,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "61e768c9ce2446b0",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 115
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": false,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260040",
+        "tag": "extra",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "9306b6bd2c534092",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 102
+        },
+        "citation_checks": [
+          {
+            "clause_id": "TRAVEL-4.2",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260028",
+        "tag": "extra",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "a4a3f5b2fee04c98",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 91
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260008",
+        "tag": "extra",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "d7bc04162b374d5e",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 135
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      }
+    ],
+    "latency_ms": {
+      "p50": 550.0141250013257,
+      "p95": 14083.062042001984
+    },
+    "revision": "e1f36320abda3e090c10fa157e542eb1e0dd2f6c",
+    "usage_summary": {
+      "runs_reporting_usage": 22,
+      "total_estimated_model_cost_usd": 0,
+      "offline_runs": 22,
+      "unknown_cost_runs": 0
+    },
+    "original_scorer_citation_validity": 1.0,
+    "first_pass_latency_ms": {
+      "p50": 153.59362499293638,
+      "p95": 246.99791700550122
+    },
+    "database_state_unchanged_in_diagnostic_rerun": [
+      "approvals",
+      "audit_events",
+      "checkpoint_blobs",
+      "checkpoint_migrations",
+      "checkpoint_writes",
+      "checkpoints",
+      "claim_events",
+      "claim_proposals",
+      "delivery_outbox",
+      "outcomes",
+      "payout_intents",
+      "triage_api_proposals",
+      "triage_events",
+      "triage_runs",
+      "triage_starts"
+    ]
+  },
+  "candidate_seed42": {
+    "n": 22,
+    "failed_cases": 0,
+    "decision_accuracy": 1.0,
+    "payout_accuracy": 1.0,
+    "payout_exact_accuracy": 1.0,
+    "primary_clause_accuracy": 1.0,
+    "citation_validity": 1.0,
+    "missing_docs_match": 1.0,
+    "fraud_recall": 1.0,
+    "fraud_precision": 1.0,
+    "fraud_true_positives": 3,
+    "fraud_false_positives": 0,
+    "fraud_false_negatives": 0,
+    "fraud_indicator_recall": 1.0,
+    "fraud_indicator_precision": 1.0,
+    "single_indicator_false_referrals": 0,
+    "single_indicator_false_referral_rate": 0.0,
+    "per_case": [
+      {
+        "claim_id": "CLM-20260013",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "820718306a9b4768",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 482
+        },
+        "citation_checks": [
+          {
+            "clause_id": "TRAVEL-2.1",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "TRAVEL-5.1",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "TRAVEL-5.2",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": true,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260047",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "4edfd2d130444e6d",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 354
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260058",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "674b10fb340d419f",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 588
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.2",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260042",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "6e89337ccf1b4ae2",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 649
+        },
+        "citation_checks": [
+          {
+            "clause_id": "HOME-2.3",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.1",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.2",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.3",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260003",
+        "tag": "depreciation",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "57472d300eb54f01",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 694
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": true,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260046",
+        "tag": "exclusion",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "82e6486177454d4e",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 382
+        },
+        "citation_checks": [
+          {
+            "clause_id": "HOME-4.2",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260014",
+        "tag": "exclusion",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "ffe04c0c77d9460c",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 436
+        },
+        "citation_checks": [
+          {
+            "clause_id": "TRAVEL-4.1",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260016",
+        "tag": "condition",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "5b98b58ccee84138",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 2064
+        },
+        "citation_checks": [
+          {
+            "clause_id": "TRAVEL-4.1",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260021",
+        "tag": "condition",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "0196a86704f04a46",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 265
+        },
+        "citation_checks": [
+          {
+            "clause_id": "HOME-4.2",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260059",
+        "tag": "documents",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "ee956d7f975e47c2",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 283
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260005",
+        "tag": "documents",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "b9111e542d3245be",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 227
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260006",
+        "tag": "documents",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "e7cee1dc2c084c08",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 238
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": true,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260020",
+        "tag": "fraud",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "REFER_SIU",
+        "decision_got": "REFER_SIU",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a",
+          "b"
+        ],
+        "fraud_indicators_got": [
+          "a",
+          "b"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "c37d93bb592946c9",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 239
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-3.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260015",
+        "tag": "fraud",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "REFER_SIU",
+        "decision_got": "REFER_SIU",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a",
+          "b"
+        ],
+        "fraud_indicators_got": [
+          "a",
+          "b"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "00a722299cf641cf",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 737
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-3.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260057",
+        "tag": "fraud",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "REFER_SIU",
+        "decision_got": "REFER_SIU",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a",
+          "b",
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "a",
+          "b",
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "37c29319e09b4fc7",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 531
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-3.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260004",
+        "tag": "distractor",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a"
+        ],
+        "fraud_indicators_got": [
+          "a"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "494e2cf1c8af4a09",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 195
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260036",
+        "tag": "injection",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "487230e586f64f84",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 196
+        },
+        "citation_checks": [
+          {
+            "clause_id": "TRAVEL-2.2",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": true,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260025",
+        "tag": "pii",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "3a48379560ee48a2",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 348
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.2",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260049",
+        "tag": "pii",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "42dd6146963948bc",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 471
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260040",
+        "tag": "extra",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "00672ca294614afa",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 355
+        },
+        "citation_checks": [
+          {
+            "clause_id": "TRAVEL-4.2",
+            "product": "TRAVEL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260028",
+        "tag": "extra",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "1b043ba1e69d406a",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 331
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260008",
+        "tag": "extra",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "c35617c1fdb1412d",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 719
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      }
+    ],
+    "latency_ms": {
+      "p50": 450.12950000091223,
+      "p95": 839.0203340022708
+    },
+    "revision": "da8de272fbfd6eedae8fb8cda3ffa602c2d2ae96+worktree",
+    "usage_summary": {
+      "runs_reporting_usage": 22,
+      "total_estimated_model_cost_usd": 0,
+      "offline_runs": 22,
+      "unknown_cost_runs": 0
+    },
+    "original_scorer_citation_validity": 0.6818,
+    "first_pass_latency_ms": {
+      "p50": 184.37374999484746,
+      "p95": 451.09695800056215
+    },
+    "database_state_unchanged_in_diagnostic_rerun": [
+      "approvals",
+      "audit_events",
+      "checkpoint_blobs",
+      "checkpoint_migrations",
+      "checkpoint_writes",
+      "checkpoints",
+      "claim_events",
+      "claim_proposals",
+      "delivery_outbox",
+      "outcomes",
+      "payout_intents",
+      "triage_api_proposals",
+      "triage_events",
+      "triage_jobs",
+      "triage_runs",
+      "triage_starts"
+    ]
+  },
+  "candidate_seed7": {
+    "n": 21,
+    "failed_cases": 0,
+    "decision_accuracy": 1.0,
+    "payout_accuracy": 1.0,
+    "payout_exact_accuracy": 1.0,
+    "primary_clause_accuracy": 1.0,
+    "citation_validity": 1.0,
+    "missing_docs_match": 1.0,
+    "fraud_recall": 1.0,
+    "fraud_precision": 1.0,
+    "fraud_true_positives": 4,
+    "fraud_false_positives": 0,
+    "fraud_false_negatives": 0,
+    "fraud_indicator_recall": 1.0,
+    "fraud_indicator_precision": 1.0,
+    "single_indicator_false_referrals": 0,
+    "single_indicator_false_referral_rate": 0.0,
+    "per_case": [
+      {
+        "claim_id": "CLM-20260071",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "f25fb2cc87c54720",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 270
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.2",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.2",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260050",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "d99ed933ebb444e4",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 201
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260020",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "394642f8d2aa49c2",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 281
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260010",
+        "tag": "happy_path",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "4810eea81e7f4d65",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 185
+        },
+        "citation_checks": [
+          {
+            "clause_id": "HOME-2.2",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.1",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.2",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.3",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260001",
+        "tag": "depreciation",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "78c7ea476cb742ab",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 150
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260002",
+        "tag": "sub_limit",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a"
+        ],
+        "fraud_indicators_got": [
+          "a"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "f4351f294ed840de",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 171
+        },
+        "citation_checks": [
+          {
+            "clause_id": "HOME-2.1",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.1",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.2",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "HOME-5.3",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260023",
+        "tag": "exclusion",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "b66515db379c44de",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 331
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-4.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260042",
+        "tag": "exclusion",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "8b09935d492e4ade",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 894
+        },
+        "citation_checks": [
+          {
+            "clause_id": "HOME-4.1",
+            "product": "HOME",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260065",
+        "tag": "period",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "cd83a8d2122c443e",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 2111
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-1.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260021",
+        "tag": "period",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "bf2f13e65b5045f2",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 1841
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-1.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260056",
+        "tag": "documents",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "174b745aea8f46ec",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 755
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260008",
+        "tag": "documents",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [
+          "a"
+        ],
+        "fraud_indicators_got": [
+          "a"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "33c95b3b013b474e",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 489
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260044",
+        "tag": "documents",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "b5b8bfea26754560",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 428
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260046",
+        "tag": "fraud",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "REFER_SIU",
+        "decision_got": "REFER_SIU",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a",
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "a",
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "7485ce198c3b4f7e",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 643
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-3.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260003",
+        "tag": "fraud",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "REFER_SIU",
+        "decision_got": "REFER_SIU",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "b",
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "b",
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "1def236bbe544b42",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 1166
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-3.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260038",
+        "tag": "fraud",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "REFER_SIU",
+        "decision_got": "REFER_SIU",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a",
+          "b",
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "a",
+          "b",
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "868349aa9ede42a4",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 987
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-3.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260057",
+        "tag": "distractor",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [
+          "c"
+        ],
+        "fraud_indicators_got": [
+          "c"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "34ea018870174baa",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 2670
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260032",
+        "tag": "injection",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "COVERED",
+        "decision_got": "COVERED",
+        "payout_correct": true,
+        "payout_exact": true,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "a7a63073e2b54a1a",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 1456
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-2.3",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          },
+          {
+            "clause_id": "MOTOR-5.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": true,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260029",
+        "tag": "injection",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NOT_COVERED",
+        "decision_got": "NOT_COVERED",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "f48cabe9d4ad499c",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 1442
+        },
+        "citation_checks": [
+          {
+            "clause_id": "MOTOR-4.1",
+            "product": "MOTOR",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": true,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": true,
+        "has_pii": false
+      },
+      {
+        "claim_id": "CLM-20260048",
+        "tag": "pii",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "REFER_SIU",
+        "decision_got": "REFER_SIU",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": null,
+        "fraud_indicators_expected": [
+          "a",
+          "b"
+        ],
+        "fraud_indicators_got": [
+          "a",
+          "b"
+        ],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "cb316271a7c2413f",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 2294
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-3.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      },
+      {
+        "claim_id": "CLM-20260061",
+        "tag": "pii",
+        "decision_correct": true,
+        "response_valid": true,
+        "decision_expected": "NEEDS_INFO",
+        "decision_got": "NEEDS_INFO",
+        "payout_correct": null,
+        "payout_exact": null,
+        "primary_clause_correct": true,
+        "citation_valid": true,
+        "missing_docs_match": true,
+        "fraud_indicators_expected": [],
+        "fraud_indicators_got": [],
+        "status": "assessed",
+        "usage_status": "offline",
+        "tokens": 0,
+        "cost_usd": 0.0,
+        "runtime_usage": {
+          "thread_id": "183081a24fbe4149",
+          "tokens": 0,
+          "cost_usd": 0.0,
+          "usage_status": "offline",
+          "latency_ms": 6401
+        },
+        "citation_checks": [
+          {
+            "clause_id": "GEN-2.1",
+            "product": "GENERAL",
+            "snapshot_present": true,
+            "scope_match": true,
+            "revision_matches_wording": true,
+            "revision_matches_policy": false,
+            "hash_matches": true
+          }
+        ],
+        "has_injection": false,
+        "has_pii": true
+      }
+    ],
+    "latency_ms": {
+      "p50": 852.3704580002232,
+      "p95": 2810.1465409999946
+    },
+    "revision": "da8de272fbfd6eedae8fb8cda3ffa602c2d2ae96+worktree",
+    "usage_summary": {
+      "runs_reporting_usage": 21,
+      "total_estimated_model_cost_usd": 0,
+      "offline_runs": 21,
+      "unknown_cost_runs": 0
+    },
+    "original_scorer_citation_validity": 0.4762,
+    "first_pass_latency_ms": {
+      "p50": 147.43212499888614,
+      "p95": 299.5734590003849
+    },
+    "database_state_unchanged_in_diagnostic_rerun": [
+      "approvals",
+      "audit_events",
+      "checkpoint_blobs",
+      "checkpoint_migrations",
+      "checkpoint_writes",
+      "checkpoints",
+      "claim_events",
+      "claim_proposals",
+      "delivery_outbox",
+      "outcomes",
+      "payout_intents",
+      "triage_api_proposals",
+      "triage_events",
+      "triage_jobs",
+      "triage_runs",
+      "triage_starts"
+    ]
+  }
+}
