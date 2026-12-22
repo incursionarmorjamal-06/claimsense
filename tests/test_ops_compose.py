@@ -516,10 +516,12 @@ def test_production_compose_uses_separate_runtime_logins_without_seed(tmp_path):
     )
     env_file = tmp_path / "production.env"
     env_file.write_text("".join(f"{name}=test-{name.lower()}\n" for name in names))
-    services = json.loads(_compose(
+    result = _compose(
         "claimsense-production-config", env_file, "-f", "compose.production.yml",
-        "config", "--format", "json",
-    ).stdout)["services"]
+        "config", "--format", "json", check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    services = json.loads(result.stdout)["services"]
     assert set(services) == {"agent-worker", "backend", "claims-mcp", "dispatcher", "frontend", "redis"}
     assert {name for name, service in services.items() if service.get("ports")} == {"frontend"}
     assert services["frontend"]["ports"][0]["host_ip"] == "127.0.0.1"
