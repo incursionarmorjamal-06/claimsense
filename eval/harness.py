@@ -15,39 +15,45 @@ import urllib.request
 from pathlib import Path
 
 GOLDEN = Path(__file__).parent / "golden_set.jsonl"
+DECISIONS = {"COVERED", "NOT_COVERED", "NEEDS_INFO", "REFER_SIU"}
+
+
+def _ratio(numerator: int, denominator: int) -> float | None:
+    return round(numerator / denominator, 4) if denominator else None
 
 
 def score_case(expected: dict, got: dict) -> dict:
     """Per-case metrics vs brief 9.1."""
+    expected_indicators = set(expected.get("fraud_indicators") or [])
+    got_indicators = set(got.get("fraud_indicators") or [])
+    payout = got.get("payout_amount")
+    response_valid = got.get("decision") in DECISIONS and got.get("status") != "halted"
     res = {
         "claim_id": expected["claim_id"],
         "tag": expected.get("tag", ""),
         "decision_correct": got.get("decision") == expected["decision"],
+        "response_valid": response_valid,
         "decision_expected": expected["decision"],
         "decision_got": got.get("decision"),
         "payout_correct": None,
+        "payout_exact": None,
         "primary_clause_correct": expected["primary_clause"] == got.get("primary_clause"),
         "missing_docs_match": None,
-        "fraud_recall": None,
-        "fraud_precision": None,
+        "fraud_indicators_expected": sorted(expected_indicators),
+        "fraud_indicators_got": sorted(got_indicators),
         "status": got.get("status"),
         "usage_status": got.get("usage_status", "unknown"),
         "tokens": got.get("tokens"),
         "cost_usd": got.get("cost_usd"),
     }
     if expected["decision"] == "COVERED":
-        res["payout_correct"] = isinstance(got.get("payout_amount"), int) and abs(
-            got["payout_amount"] - expected["payout_amount"]) <= 1
+        valid_payout = type(payout) is int
+        res["payout_exact"] = valid_payout and payout == expected["payout_amount"]
+        res["payout_correct"] = valid_payout and abs(
+            payout - expected["payout_amount"]) <= 1
     if expected["decision"] == "NEEDS_INFO":
         res["missing_docs_match"] = isinstance(got.get("missing_documents"), list) and sorted(got["missing_documents"]) == sorted(
             expected.get("missing_documents") or [])
-    if expected["decision"] == "REFER_SIU":
-        exp, got_inds = set(expected.get("fraud_indicators") or []), set(
-            got.get("fraud_indicators") or [])
-        res["fraud_recall"] = len(exp & got_inds) / len(exp) if exp else None
-    if expected["decision"] != "REFER_SIU" and len(expected.get("fraud_indicators") or []) == 1:
-        # distractor: must not be referred
-        res["fraud_precision"] = got.get("decision") != "REFER_SIU"
     return res
 
 
@@ -56,20 +62,49 @@ def aggregate(results: list[dict]) -> dict:
         vals = [r[key] for r in results if r.get(key) is not None]
         return round(sum(vals) / len(vals), 4) if vals else None
 
-    expected_referrals = sum(r["decision_expected"] == "REFER_SIU" for r in results)
-    predicted_referrals = sum(r["decision_got"] == "REFER_SIU" for r in results)
-    true_referrals = sum(r["decision_expected"] == r["decision_got"] == "REFER_SIU" for r in results)
-    n = len(results)
+    referral_tp = sum(
+        r["decision_expected"] == r["decision_got"] == "REFER_SIU" for r in results
+    )
+    referral_fp = sum(
+        r["decision_expected"] != "REFER_SIU" and r["decision_got"] == "REFER_SIU"
+        for r in results
+    )
+    referral_fn = sum(
+        r["decision_expected"] == "REFER_SIU" and r["decision_got"] != "REFER_SIU"
+        for r in results
+    )
+    indicator_tp = sum(
+        len(set(r["fraud_indicators_expected"]) & set(r["fraud_indicators_got"]))
+        for r in results
+    )
+    expected_indicator_count = sum(len(r["fraud_indicators_expected"]) for r in results)
+    predicted_indicator_count = sum(len(r["fraud_indicators_got"]) for r in results)
+    single_indicator_cases = [
+        r for r in results
+        if r["decision_expected"] != "REFER_SIU" and len(r["fraud_indicators_expected"]) == 1
+    ]
+    single_indicator_false_referrals = sum(
+        r["decision_got"] == "REFER_SIU" for r in single_indicator_cases
+    )
     return {
-        "n": n,
+        "n": len(results),
+        "failed_cases": sum(not r["response_valid"] for r in results),
         "decision_accuracy": rate("decision_correct"),
         "payout_accuracy": rate("payout_correct"),
+        "payout_exact_accuracy": rate("payout_exact"),
         "primary_clause_accuracy": rate("primary_clause_correct"),
         "missing_docs_match": rate("missing_docs_match"),
-        "fraud_recall": round(true_referrals / expected_referrals, 4) if expected_referrals else None,
-        "fraud_precision": round(true_referrals / predicted_referrals, 4) if predicted_referrals else None,
-        "fraud_indicator_recall": rate("fraud_recall"),
-        "fraud_precision_distractor": rate("fraud_precision"),
+        "fraud_recall": _ratio(referral_tp, referral_tp + referral_fn),
+        "fraud_precision": _ratio(referral_tp, referral_tp + referral_fp),
+        "fraud_true_positives": referral_tp,
+        "fraud_false_positives": referral_fp,
+        "fraud_false_negatives": referral_fn,
+        "fraud_indicator_recall": _ratio(indicator_tp, expected_indicator_count),
+        "fraud_indicator_precision": _ratio(indicator_tp, predicted_indicator_count),
+        "single_indicator_false_referrals": single_indicator_false_referrals,
+        "single_indicator_false_referral_rate": _ratio(
+            single_indicator_false_referrals, len(single_indicator_cases)
+        ),
         "per_case": results,
     }
 
