@@ -117,7 +117,9 @@ def test_reads_are_scoped_and_projected(mcp_client):
     assert claim["claimant_statement"] == "Contact me at [EMAIL]"
     assert "policy_number" not in claim and "customer_id" not in claim
     policy = call(client, "get_policy", {"claim_id": "C1"})["structuredContent"]
-    assert policy["sum_insured"] == 50000 and "customer_id" not in policy
+    assert policy["sum_insured"] == 50000
+    assert policy["claim_id"] == "C1" and policy["policy_number"] == "P1"
+    assert "customer_id" not in policy
     history = call(client, "get_claim_history", {"claim_id": "C1"})["structuredContent"]
     assert history == {"prior_claim_count": 2}
     for tool in ("get_claim", "get_policy", "get_claim_history"):

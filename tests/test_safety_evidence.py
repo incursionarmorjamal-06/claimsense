@@ -15,6 +15,7 @@ def test_graph_screens_evidence_before_checkpoint_or_assessment(monkeypatch, inv
     policies = json.loads((data_dir / "policies.json").read_text())
     claim = next(row for row in claims if row["product"] == "MOTOR" and row["claim_type"] == "collision")
     policy = next(row for row in policies if row["policy_number"] == claim["policy_number"])
+    policy["claim_id"] = claim["claim_id"]
     claim["reported_date"] = "2026-07-15"
     claim["incident_date"] = "2026-06-01"
     claim["claimant_statement"] = "For details call +91 9876543210."
@@ -30,13 +31,20 @@ def test_graph_screens_evidence_before_checkpoint_or_assessment(monkeypatch, inv
         policy.pop("policy_number")
     elif invalid_field == "vehicle_age":
         claim["vehicle"].pop("age_years")
+    mcp_claim = {key: value for key, value in claim.items()
+                 if key not in {"policy_number", "customer_id"}}
+    mcp_policy = {key: value for key, value in policy.items() if key != "customer_id"}
 
     tools = []
     model_inputs = []
 
     async def call(self, tool, args=None):
         tools.append(tool)
-        return {"get_claim": claim, "get_policy": policy, "get_claim_history": history}[tool]
+        return {
+            "get_claim": mcp_claim,
+            "get_policy": mcp_policy,
+            "get_claim_history": {"prior_claim_count": 3},
+        }[tool]
 
     assess = graph.llm.assess_offline
 

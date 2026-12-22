@@ -26,12 +26,19 @@ def test_assessment_uses_read_tools_without_creating_a_checkpoint(monkeypatch, t
     claim = json.loads((data_dir / "claims.json").read_text())[0]
     policy = next(row for row in json.loads((data_dir / "policies.json").read_text())
                   if row["policy_number"] == claim["policy_number"])
+    policy["claim_id"] = claim["claim_id"]
     touched = []
 
     async def read(self, tool, args=None):
         assert args == {"claim_id": claim["claim_id"]}
         touched.append(tool)
-        return {"get_claim": claim, "get_policy": policy, "get_claim_history": {"prior_claim_count": 0}}[tool]
+        return {
+            "get_claim": {key: value for key, value in claim.items()
+                          if key not in {"policy_number", "customer_id"}},
+            "get_policy": {key: value for key, value in policy.items()
+                           if key != "customer_id"},
+            "get_claim_history": {"prior_claim_count": 0},
+        }[tool]
 
     monkeypatch.setattr(graph.McpClient, "call", read)
     monkeypatch.setattr(graph.llm, "API_KEY", "")
@@ -55,13 +62,14 @@ def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
                     and row["payout_amount"] > 0)
     claim = next(row for row in claims if row["claim_id"] == claim_id)
     claim["claim_version"] = "a" * 64
+    policy = {**policies[claim["policy_number"]], "claim_id": claim_id}
     commits = []
 
     async def tools(self, name, args=None):
         if name == "record_decision":
             commits.append(args)
             return {}
-        return {"get_claim": claim, "get_policy": policies[claim["policy_number"]],
+        return {"get_claim": claim, "get_policy": policy,
                 "get_claim_history": {"prior_claim_count": 0}}[name]
 
     monkeypatch.setattr(graph.McpClient, "call", tools)

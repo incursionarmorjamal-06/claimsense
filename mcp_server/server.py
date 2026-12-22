@@ -36,7 +36,8 @@ CLAIM_FIELDS = (
     "claimed_amount", "documents_received",
 )
 POLICY_FIELDS = (
-    "product", "inception_date", "expiry_date", "sum_insured", "deductible", "currency",
+    "policy_number", "product", "inception_date", "expiry_date", "sum_insured",
+    "deductible", "currency",
 )
 
 
@@ -180,7 +181,11 @@ def create_server(
             version = hashlib.sha256(text).hexdigest()
             if row.get("policy_version") != version:
                 break
-            return {**_project(row, POLICY_FIELDS), "policy_version": version}
+            return {
+                **_project(row, POLICY_FIELDS),
+                "claim_id": claim_id,
+                "policy_version": version,
+            }
         raise _error("policy_wording_unavailable")
 
     @mcp.tool

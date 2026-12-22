@@ -155,11 +155,16 @@ def run_graph(monkeypatch, input_claim, clause_ids):
     async def read(self, tool, args):
         if tool == "get_claim":
             return {
-                "claim_id": args["claim_id"], "policy_number": "P1",
-                "claimed_amount": 13000, "claimant_statement": "", **input_claim,
+                "claim_id": args["claim_id"], "claimed_amount": 13000,
+                "claimant_statement": "",
+                **{key: value for key, value in input_claim.items()
+                   if key not in {"customer_id", "policy_number"}},
             }
         if tool == "get_policy":
-            return policy(policy_number="P1", customer_id="C1", product=input_claim["product"])
+            return {
+                **policy(policy_number="P1", product=input_claim["product"]),
+                "claim_id": args["claim_id"],
+            }
         assert tool == "get_claim_history"
         return []
 
