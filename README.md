@@ -36,8 +36,10 @@ math and final validation remain deterministic.
 - Optional Redis Streams payout dispatch with publish, pickup and acknowledgment traces
 
 The demo runs on PostgreSQL with pgvector and uses generated evidence files
-and BM25 retrieval. Triage jobs use PostgreSQL. The optional Redis Streams
-profile carries approved payout jobs.
+and BM25 retrieval. The API saves each interactive triage job in PostgreSQL
+and relays its ID through the `claimsense:triage` Redis Stream. The agent
+worker starts or resumes LangGraph, which fetches claim data through MCP.
+The optional dispatch profile uses a separate stream for approved payout jobs.
 
 ## Quick start
 

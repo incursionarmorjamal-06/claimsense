@@ -153,6 +153,12 @@ class ClaimEvidence:
             if _claim_allowed(row["claim_id"], self.allowed_claims) and row["status"] == "open"
         ]
 
+    def all_claims(self) -> list[dict]:
+        return [row for row in self.rows("claims.json") if _claim_allowed(row["claim_id"], self.allowed_claims)]
+
+    def claim_status(self, claim_id: str) -> str:
+        return str(self.claim(claim_id).get("status", "open"))
+
     def policies_for(self, policy_number: str) -> list[dict]:
         return [row for row in self.rows("policies.json") if row["policy_number"] == policy_number]
 
@@ -184,6 +190,21 @@ class PostgresClaimEvidence(ClaimEvidence):
                 params,
             ).fetchall()
         return [dict(payload) for (payload,) in rows]
+
+    def all_claims(self) -> list[dict]:
+        clause, params = _claim_id_allowed_sql(self.allowed_claims)
+        with psycopg.connect(self.dsn, connect_timeout=5) as db:
+            rows = db.execute(f"SELECT payload, status FROM claims WHERE ({clause})", params).fetchall()
+        return [{**dict(payload), "status": status} for payload, status in rows]
+
+    def claim_status(self, claim_id: str) -> str:
+        if not _claim_allowed(claim_id, self.allowed_claims):
+            raise _error("claim_unavailable")
+        with psycopg.connect(self.dsn, connect_timeout=5) as db:
+            row = db.execute("SELECT status FROM claims WHERE claim_id=%s", (claim_id,)).fetchone()
+        if row is None:
+            raise _error("claim_unavailable")
+        return str(row[0])
 
     def policies_for(self, policy_number: str) -> list[dict]:
         with psycopg.connect(self.dsn, connect_timeout=5) as db:
@@ -219,6 +240,12 @@ def create_server(
         ]
 
     @mcp.tool
+    def list_claims() -> list[dict]:
+        """List claims within the caller's authorized claim set."""
+        _require("claims:read")
+        return [_project(row, CLAIM_FIELDS) for row in evidence.all_claims()]
+
+    @mcp.tool
     def get_claim(claim_id: str) -> dict:
         """Return screened claim evidence."""
         _require("claims:read")
@@ -228,6 +255,7 @@ def create_server(
             raise _error("claim_evidence_rejected")
         return {
             **_project(row, CLAIM_FIELDS),
+            "status": evidence.claim_status(claim_id),
             "claim_version": hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest(),
             "claimant_statement": statement.text,
             "guard_codes": statement.codes,

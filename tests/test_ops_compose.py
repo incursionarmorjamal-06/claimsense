@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -258,16 +259,37 @@ def test_key_free_compose_startup_and_safe_replay():
                 )
 
             request_key = f"compose-smoke-{uuid.uuid4().hex}"
-            _, stream = _request(
-                f"{api_url}/claims/{claim_id}/triage",
-                method="POST",
-                headers={
-                    **auth_headers,
-                    "Accept": "text/event-stream",
-                    "Idempotency-Key": request_key,
-                },
-                body=b"",
-            )
+            _compose(project, env_file, "stop", "claimsense-redis")
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                start = pool.submit(
+                    _request,
+                    f"{api_url}/claims/{claim_id}/triage",
+                    method="POST",
+                    headers={
+                        **auth_headers,
+                        "Accept": "text/event-stream",
+                        "Idempotency-Key": request_key,
+                    },
+                    body=b"",
+                )
+                try:
+                    deadline = time.monotonic() + 10
+                    pending = ""
+                    while time.monotonic() < deadline:
+                        pending = _compose(
+                            project, env_file, "exec", "-T", "postgres",
+                            "psql", "-U", "claimsense", "-d", "claimsense", "-Atc",
+                            "SELECT count(*) FROM triage_jobs "
+                            "WHERE status='pending' AND published_at IS NULL",
+                        ).stdout.strip()
+                        if pending == "1":
+                            break
+                        time.sleep(0.2)
+                    assert pending == "1"
+                    assert not start.done(), "triage executed before Redis delivery"
+                finally:
+                    _compose(project, env_file, "start", "claimsense-redis")
+                _, stream = start.result(timeout=30)
             initial_frames = _frames(stream)
             approvals = [data for event, data, _ in initial_frames if event == "approval_required"]
             assert approvals, f"triage did not reach the approval gate: {stream}"
@@ -537,6 +559,8 @@ def test_production_compose_uses_separate_runtime_logins_without_seed(tmp_path):
     assert api["AGENT_EXECUTION"] == "queue"
     assert api["DATABASE_URL"] == "test-api_database_url"
     assert worker["DATABASE_URL"] == "test-api_database_url"
+    assert worker["AGENT_REDIS_URL"] == "redis://:test-redis_password@redis:6379/0"
+    assert "queue" in services["agent-worker"]["networks"]
     assert mcp["DATABASE_URL"] == "test-decision_database_url"
     assert mcp["EVIDENCE_DATABASE_URL"] == "test-evidence_database_url"
     assert {"MIGRATION_DATABASE_URL", "AUTH_BOOTSTRAP_PASSWORD", "DATA_SEED"}.isdisjoint(api)

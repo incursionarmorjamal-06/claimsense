@@ -45,6 +45,7 @@ export interface ClaimSummary {
 }
 
 export interface ClaimDetail extends ClaimSummary {
+  latest_run?: { thread_id: string; request_key: string } | null;
   policy_number: string;
   documents_received: string[];
   claimant_statement: string;
@@ -96,7 +97,6 @@ const API = "/api";
 const TOKEN_KEY = "claimsense_access_token";
 const REVIEWER_KEY = "claimsense_reviewer_id";
 const ROLE_KEY = "claimsense_role";
-const AUTO_TRIAGE_KEY = "claimsense_auto_triage";
 export const SESSION_EXPIRED_EVENT = "claimsense:session-expired";
 const TERMINAL_EVENTS = new Set(["done", "error", "approval_required"]);
 const MAX_ATTEMPTS = 5;
@@ -259,7 +259,11 @@ async function consumeStream(
     state.cursor = frame.id;
     state.needsSnapshot = false;
     if (typeof data.run_id === "string") state.runId = data.run_id;
+    const historyEnd: unknown = snapshot && Array.isArray(data.events) ? data.events.at(-1) : null;
+    const historyEvent = historyEnd && typeof historyEnd === "object" && "event" in historyEnd
+      ? historyEnd.event : null;
     if (TERMINAL_EVENTS.has(frame.event) ||
+        (typeof historyEvent === "string" && TERMINAL_EVENTS.has(historyEvent)) ||
         (snapshot && ["awaiting_approval", "done", "error"].includes(String(data.phase)))) {
       finished = true;
     }
@@ -384,15 +388,6 @@ export function getStoredRole(): AppRole | null {
     : null;
 }
 
-export function getAutoTriage(): boolean {
-  return localStorage.getItem(AUTO_TRIAGE_KEY) === "1";
-}
-
-export function setAutoTriage(enabled: boolean): void {
-  if (enabled) localStorage.setItem(AUTO_TRIAGE_KEY, "1");
-  else localStorage.removeItem(AUTO_TRIAGE_KEY);
-}
-
 export function clearSession(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REVIEWER_KEY);
@@ -418,6 +413,26 @@ function requesterHeaders(reviewerId: string): Record<string, string> {
   const token = getStoredToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
+}
+
+export async function getAutoTriage(reviewerId: string, signal: AbortSignal): Promise<{
+  enabled: boolean; available: boolean;
+}> {
+  const response = await fetch(`${API}/auto-triage`, {
+    headers: requesterHeaders(reviewerId), signal,
+  });
+  if (!response.ok) throw await readError(response, true);
+  return response.json();
+}
+
+export async function setAutoTriage(reviewerId: string, enabled: boolean, signal: AbortSignal): Promise<void> {
+  const response = await fetch(`${API}/auto-triage`, {
+    method: "POST",
+    headers: { ...requesterHeaders(reviewerId), "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled }),
+    signal,
+  });
+  if (!response.ok) throw await readError(response, true);
 }
 
 export async function listClaims(reviewerId: string): Promise<ClaimSummary[]> {
@@ -565,11 +580,11 @@ export interface RoiDashboard {
   payouts: Record<string, { count: number; amount_total: number; avg_attempts: number }>;
   cost: {
     assessed_runs: number;
+    runs_with_cost: number;
     total_tokens: number;
     total_cost_usd: number;
     avg_cost_usd: number | null;
     avg_latency_ms: number | null;
-    unknown_usage_runs: number;
   };
 }
 
@@ -671,6 +686,35 @@ export async function getRunDiagnostics(reviewerId: string, threadId: string): P
 
 export async function getStuckDiagnostics(reviewerId: string): Promise<StuckDiagnostics> {
   const r = await fetch(`${API}/dev/diagnostics/stuck`, { headers: requesterHeaders(reviewerId) });
+  if (!r.ok) throw await readError(r, true);
+  return r.json();
+}
+
+export interface McpTool {
+  name: string;
+  description: string | null;
+  input_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown> | null;
+  runnable: boolean;
+}
+
+export async function listMcpTools(reviewerId: string, signal: AbortSignal): Promise<McpTool[]> {
+  const r = await fetch(`${API}/dev/mcp/tools`, {
+    headers: requesterHeaders(reviewerId),
+    signal,
+  });
+  if (!r.ok) throw await readError(r, true);
+  return r.json();
+}
+
+export async function runMcpTool(
+  reviewerId: string, tool: string, args: Record<string, unknown>,
+): Promise<{ result: unknown }> {
+  const r = await fetch(`${API}/dev/mcp/tools/${encodeURIComponent(tool)}/run`, {
+    method: "POST",
+    headers: { ...requesterHeaders(reviewerId), "Content-Type": "application/json" },
+    body: JSON.stringify({ arguments: args }),
+  });
   if (!r.ok) throw await readError(r, true);
   return r.json();
 }

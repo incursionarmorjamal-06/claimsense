@@ -91,6 +91,27 @@ def test_run_trace_uses_opaque_id_and_allowlisted_metadata(monkeypatch):
     assert client.observation.ended
 
 
+def test_triage_redis_operations_share_the_graph_trace_without_exporting_ids(monkeypatch):
+    _configure(monkeypatch)
+    client = FakeLangfuse()
+    monkeypatch.setattr(observability, "get_client", lambda: client)
+    thread_id = "private-thread-id"
+    trace = observability.start_run_trace(thread_id, mode="interactive")
+    trace.finish(status="completed")
+
+    for operation in ("publish", "pickup", "ack"):
+        with observability.triage_redis_span(thread_id, operation):
+            pass
+        assert client.trace_args["trace_context"] == {"trace_id": trace.trace_id}
+        assert client.trace_args["name"] == f"triage.redis.{operation}"
+        assert client.trace_args["metadata"] == {"workflow": "triage"}
+        assert thread_id not in repr(client.trace_args)
+
+    with observability.triage_redis_span(thread_id, "pickup", source="reclaim"):
+        pass
+    assert client.trace_args["metadata"]["delivery_source"] == "reclaim"
+
+
 def test_workflow_traces_hybrid_lookup_and_approval_pause_resume(monkeypatch):
     _configure(monkeypatch)
     client = FakeLangfuse()

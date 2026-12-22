@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { createClaim, getClaimStatus, streamTriage, type ClaimStatus, type IntakePayload, type IntakeResult, type StreamEvent, type TriageResult } from "./api";
+import { createClaim, getClaimStatus, login, streamTriage, type ClaimStatus, type IntakePayload, type IntakeResult, type StreamEvent, type TriageResult } from "./api";
 
 type Phase = "form" | "submitting" | "triaging" | "result" | "error";
 
@@ -88,6 +88,11 @@ function todayISO(offsetDays = 0): string {
 }
 
 export default function App() {
+  const [signedIn, setSignedIn] = useState(false);
+  const [reviewer, setReviewer] = useState("");
+  const [password, setPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loggingIn, setLoggingIn] = useState(false);
   const [phase, setPhase] = useState<Phase>("form");
   const [error, setError] = useState<string | null>(null);
   const [intake, setIntake] = useState<IntakeResult | null>(null);
@@ -96,6 +101,8 @@ export default function App() {
   const [seed, setSeed] = useState("");
   const [approval, setApproval] = useState<ClaimStatus | null>(null);
   const [pollExpired, setPollExpired] = useState(false);
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState("");
 
   const [product, setProduct] = useState<(typeof PRODUCTS)[number]["value"]>("MOTOR");
   const [claimType, setClaimType] = useState("collision");
@@ -140,6 +147,37 @@ export default function App() {
     setVehicleAge(scenario.vehicleAge != null ? String(scenario.vehicleAge) : "");
     setDestination(scenario.destination ?? "");
     setBaggageHours(scenario.baggageHours != null ? String(scenario.baggageHours) : "");
+  };
+
+  const generateBulk = async () => {
+    if (bulkRunning) return;
+    setBulkRunning(true);
+    const created: string[] = [];
+    setBulkMessage("Creating demo claims…");
+    try {
+      for (let i = 0; i < 10; i++) {
+        const scenario = SCENARIOS[i % SCENARIOS.length];
+        const claim = await createClaim({
+          product: scenario.product,
+          claim_type: scenario.claimType,
+          incident_date: daysAgoISO(14),
+          reported_date: daysAgoISO(2),
+          claimed_amount: scenario.amount,
+          claimant_statement: scenario.statement,
+          documents_received: scenario.docs,
+          estimate: scenario.estimate,
+          vehicle_age_years: scenario.vehicleAge,
+          trip_destination: scenario.destination,
+          baggage_delay_hours: scenario.baggageHours,
+        });
+        created.push(claim.claim_id);
+        setBulkMessage(`Created ${created.length} of 10: ${created.join(", ")}`);
+      }
+    } catch (error) {
+      setBulkMessage(`Stopped after ${created.length} of 10 (${created.join(", ") || "none"}). ${String(error)}. Check the main app before trying again.`);
+    } finally {
+      setBulkRunning(false);
+    }
   };
 
   // Poll the intake status endpoint while a proposal awaits adjuster decision.
@@ -229,7 +267,20 @@ export default function App() {
         </header>
 
         <main className="phone-body">
-          {phase === "form" || phase === "error" ? (
+          {!signedIn && <form className="card" onSubmit={async (event) => {
+            event.preventDefault();
+            setLoggingIn(true); setLoginError("");
+            try { await login(reviewer, password); setPassword(""); setSignedIn(true); }
+            catch (error) { setLoginError(String(error)); }
+            finally { setLoggingIn(false); }
+          }}>
+            <h2>Sign in</h2>
+            <label>Reviewer ID<input value={reviewer} onChange={(event) => setReviewer(event.target.value)} autoComplete="username" required /></label>
+            <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required /></label>
+            {loginError && <p className="notice error" role="alert">{loginError}</p>}
+            <button className="primary" disabled={loggingIn}>{loggingIn ? "Signing in…" : "Sign in"}</button>
+          </form>}
+          {signedIn && (phase === "form" || phase === "error") ? (
             <form className="card" onSubmit={submit}>
               <h2>File a new claim</h2>
               {error && phase === "error" ? <p className="notice error">{error}</p> : null}
@@ -246,6 +297,10 @@ export default function App() {
                 <button type="button" className="ghost" onClick={generate}>Generate</button>
               </div>
               <p className="hint">Same seed always produces the same sample claim.</p>
+              <button type="button" className="ghost" disabled={bulkRunning} onClick={generateBulk}>
+                {bulkRunning ? "Creating demo claims…" : "Create 10 demo claims"}
+              </button>
+              {bulkMessage && <p className="hint" role="status">{bulkMessage}</p>}
 
               <label>
                 Product
@@ -336,7 +391,7 @@ export default function App() {
                 </div>
               )}
 
-              <button type="submit" className="primary" disabled={!statement.trim()}>
+              <button type="submit" className="primary" disabled={!statement.trim() || bulkRunning}>
                 Submit claim
               </button>
               <p className="hint">Claims are triaged automatically by ClaimSense and reviewed by an adjuster before payout.</p>

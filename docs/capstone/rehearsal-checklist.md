@@ -10,16 +10,14 @@ handbook timings). Run of show: [demo.md](demo.md). Local dry-run evidence:
 - [ ] Confirm panel-accessible device reaches `http://localhost:5173`,
       `http://localhost:8000/docs`, `http://localhost:3000` (or VM URL once
       deployed — **VM deploy still pending**).
-- [ ] Stack running: `DATA_SEED=7 DATA_CLAIMS=80 docker compose --profile
-      dispatch --profile observability up -d` (env overrides required while the
-      volume holds the seed-7 dataset; see evidence note). For the documented
-      seed-42 fixtures, reset volumes first — destructive, do deliberately.
+- [ ] Stack running: `docker compose --profile dispatch --profile observability
+      up -d`. Use a separate Compose project for fresh fixtures when an
+      existing volume contains a different dataset.
 - [ ] Sign in as bootstrap `admin` / `.env` `AUTH_BOOTSTRAP_PASSWORD`
       (JWT TTL 300 s — re-login if expired mid-demo).
-- [ ] **Open item:** bootstrap admin only sees `CLM-20260004`. For the
-      controlled-failure step, create or scope a reviewer to a NEEDS_INFO or
-      REFER_SIU claim in the queue before rehearsal (Admin console → Users),
-      or accept showing the stale-approval rejection as the failure beat.
+- [ ] Confirm there is an open claim for the approval demo and a NEEDS_INFO or
+      REFER_SIU case for the controlled failure. Grant the reviewer access to
+      those claims before rehearsal (Admin console → Users).
 - [ ] Recording fallback captured from the same commit (path to be linked in
       demo.md once recorded).
 - [ ] Deck open: `slides.pptx` (generated from slides.md); backup slides ready
@@ -40,13 +38,13 @@ handbook timings). Run of show: [demo.md](demo.md). Local dry-run evidence:
 
 | Step | Operator | Action | Expected | Fallback |
 | --- | --- | --- | --- | --- |
-| 1. Queue | Tamil | Open `localhost:5173`, sign in, open claims queue | Claim list; select `CLM-20260004` (only claim in bootstrap scope) | Screenshot/recording of queue |
-| 2. Triage | Tamil | Start triage; watch SSE status events | Live node events → `decision` event: COVERED, cited clauses, payout ₹128,000, `awaiting_approval` (~3.5 s graph latency locally) | Recording of same flow; snapshot-fallback banner is itself demoable |
+| 1. Queue | Tamil | Open `localhost:5173`, sign in, open claims queue | Claim list; select `CLM-20260003` with the default seed | Screenshot/recording of queue |
+| 2. Triage | Tamil | Start triage; watch SSE status events | Live node events → `decision` event: COVERED, cited clauses, calculated payout and `awaiting_approval` | Recording of same flow; snapshot-fallback banner is itself demoable |
 | 3. Evidence | Tamil | Expand citations / payout breakdown | Clause texts with policy versions and content hashes | `/docs` API or pre-open result view |
 | 4. Approve | Soundararajan Mani | Approve the COVERED proposal (claim v1 / proposal v1) | SSE `recorded`, action_id, audit + outbox receipt | API docs if UI slow |
 | 5. Stale/unauthorized rejection | Soundararajan Mani | Re-submit approval with wrong `expected_proposal_version` (e.g. 99) via `/docs` or UI | HTTP 409 `review the current proposal`, no write | Approval tests in `tests/` |
 | 6. Controlled failure | Ahmed Jamal | Reject or edit-with-note a second proposal; show NEEDS_INFO/SIU claim | Rejection/edit → no unauthorized write; audit shows reviewer, versions, note | Pre-seeded NEEDS_INFO/SIU claim — **needs reviewer scoping (see pre-flight)** |
-| 7. Payout (optional) | Mahesh | `GET /claims/CLM-20260004/payouts/{action_id}`; dispatcher already running under dispatch profile | `delivery_state: SUCCEEDED`, receipt `simulated:…` | Show PENDING→SUCCEEDED transition recorded in evidence note |
+| 7. Payout (optional) | Mahesh | `GET /claims/{claim_id}/payouts/{action_id}`; dispatcher already running under dispatch profile | `delivery_state: SUCCEEDED`, receipt `simulated:…` | Show PENDING→SUCCEEDED transition recorded in evidence note |
 | 8. Traces | Mahesh | Open Langfuse `localhost:3000`, project ClaimSense-Triage | `claimsense-triage` trace with `llm.provider.complete` GENERATION (gpt-4o-mini, ~5.4k tokens, ~$0.0008); payout trace `payout.redis.*` spans | Evidence note ClickHouse query output; offline mode shows no generation by design |
 
 Verified timings from dry run (2026-12-22, seed-7 dataset): see
@@ -71,8 +69,8 @@ payout SUCCEEDED within ~10 s of dispatcher start.
 - Live Langfuse traces: VERIFIED (trace IDs recorded in evidence note).
 - UI click-through (React screens, SSE rendering in browser): NOT performed —
   API-level dry run only; human rehearsal still required.
-- Failure-demo claim visibility: UNVERIFIED — bootstrap admin scope shows only
-  `CLM-20260004`; NEEDS_INFO/SIU demo needs a scoped reviewer.
+- Failure-demo claim visibility: verify the selected case in the scoped
+  reviewer's queue before rehearsal.
 
 ## Sign-off
 

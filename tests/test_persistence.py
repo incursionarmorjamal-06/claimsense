@@ -58,6 +58,88 @@ def _seed_claim(database_url, claim_id="C1", claim_version="v1"):
         )
 
 
+def test_claim_badges_follow_assessment_and_committed_outcome(postgres_url, monkeypatch):
+    from backend.app.routes import triage
+
+    claim = {
+        "claim_id": "C1", "claim_version": "fingerprint", "product": "MOTOR",
+        "claim_type": "flood", "claimed_amount": 1000, "incident_date": "2026-01-01",
+        "reported_date": "2026-01-02", "status": "open",
+    }
+
+    async def read(tool, _args=None):
+        if tool == "list_claims":
+            return [claim]
+        if tool == "get_claim":
+            return claim
+        assert tool == "get_policy"
+        return {"policy_number": "P1"}
+
+    async def reviewer(_request):
+        return SimpleNamespace(role="admin")
+
+    monkeypatch.setattr(triage._mcp_read, "call", read)
+    monkeypatch.setattr(triage, "get_current_reviewer", reviewer)
+    _seed_claim(postgres_url, claim_version=claim["claim_version"])
+
+    async def exercise():
+        version = await triage._claim_contract_version("C1", "fingerprint")
+        async with await triage._journal() as db:
+            await db.execute(
+                "INSERT INTO triage_starts (claim_id, request_key, thread_id) VALUES ('C1', 'k', 't')"
+            )
+
+        async def check_status(expected):
+            assert (await triage.list_claims(None))[0].status == expected
+            assert (await triage.get_claim("C1", None)).status == expected
+
+        await check_status("open")
+        for assessment, badge in (
+            ("info_requested", "needs_info"),
+            ("awaiting_approval", "approval_required"),
+            ("referred", "siu_required"),
+            ("rejected", "rejected"),
+        ):
+            await triage._publish("t", "decision", {"status": assessment, "claim_version": version})
+            await check_status(badge)
+        claim["status"] = "approved"
+        await check_status("approved")
+        async with await triage._journal() as db:
+            await db.execute(
+                "INSERT INTO outcomes (action_id, claim_id, claim_version, payload) "
+                "VALUES ('a1', 'C1', 'fingerprint', %s)",
+                (Jsonb({"decision": "NOT_COVERED"}),),
+            )
+        await check_status("not_covered")
+        async with await triage._journal() as db:
+            await db.execute("UPDATE outcomes SET payload=%s", (Jsonb({"decision": "COVERED"}),))
+            await db.execute(
+                "INSERT INTO payout_outbox (action_id, amount, destination_ref) "
+                "VALUES ('a1', 1000, 'simulated:a1')"
+            )
+        await check_status("payout_pending")
+        for delivery, badge in (
+            ("IN_FLIGHT", "payout_in_progress"), ("UNKNOWN", "payout_unconfirmed"),
+            ("FAILED", "payout_failed"), ("SUCCEEDED", "payout_sent"),
+        ):
+            async with await triage._journal() as db:
+                await db.execute("UPDATE payout_outbox SET delivery_state=%s", (delivery,))
+            await check_status(badge)
+        async with await triage._journal() as db:
+            await db.execute("DELETE FROM payout_outbox")
+            await db.execute("DELETE FROM outcomes")
+        claim["status"] = "open"
+        await triage._publish("t", "decision", {"status": "awaiting_approval", "claim_version": version})
+        await triage._publish("t", "done", triage._halted_done_payload("C1", "t"))
+        await check_status("open")
+        await triage._publish("t", "decision", {"status": "info_requested", "claim_version": version})
+        claim["claim_version"] = "new-fingerprint"
+        await triage.get_claim("C1", None)
+        await check_status("open")
+
+    asyncio.run(exercise())
+
+
 def _write_dataset(data_dir, statement="Water damaged my car."):
     policies = [
         {
@@ -156,6 +238,9 @@ def test_numbered_migrations_are_repeatable(postgres_url):
             (8, "008_production_runtime.sql"),
             (9, "009_role_expansion.sql"),
             (10, "010_agent_jobs.sql"),
+            (11, "011_claim_status.sql"),
+            (12, "012_redis_triage.sql"),
+            (13, "013_auto_triage.sql"),
         ]
         assert conn.execute(
             "SELECT extname FROM pg_extension WHERE extname = 'vector'"

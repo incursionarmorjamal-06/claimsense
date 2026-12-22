@@ -84,6 +84,7 @@ services:
       dockerfile: backend/Dockerfile
     command: ["python", "-m", "backend.app.worker"]
     environment:
+      AGENT_REDIS_URL: redis://:${REDIS_PASSWORD:?set a URL-safe REDIS_PASSWORD}@redis:6379/0
       CLAIMSENSE_ENV: production
       DATABASE_URL: ${API_DATABASE_URL:?set API_DATABASE_URL}
       PGSSLROOTCERT: /run/claimsense/postgres-ca.pem
@@ -108,8 +109,11 @@ services:
       LANGFUSE_RELEASE: ${CLAIMSENSE_IMAGE_TAG:?set the release commit tag}
     volumes: [*db-ca, *policy-data]
     depends_on:
+      redis:
+        condition: service_started
       claims-mcp:
         condition: service_healthy
+    networks: [default, queue]
     healthcheck:
       test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(0 if time.time()-os.path.getmtime('/tmp/claimsense-agent-worker-heartbeat')<60 else 1)"]
       interval: 10s

@@ -244,7 +244,8 @@ def phone(rng: random.Random) -> str:
     return f"+91 {rng.choice('6789')}{rng.randint(100000000, 999999999)}"
 
 
-def generate(seed: int, n_claims: int, out: Path) -> dict:
+def generate(seed: int, n_claims: int, out: Path, *,
+             exclude_claim_id: str | None = None) -> dict:
     rng = random.Random(seed)
     out.mkdir(parents=True, exist_ok=True)
     (out / "policy_wordings").mkdir(exist_ok=True)
@@ -262,7 +263,9 @@ def generate(seed: int, n_claims: int, out: Path) -> dict:
     kinds = list(REQUIRED_DOCS)
 
     customers, policies, claims, history, truth = [], [], [], [], []
-    for i in range(n_claims):
+    ids = [f"CLM-2026{i + 1:04d}" for i in range(n_claims)]
+    replace_excluded = exclude_claim_id in ids
+    for i in range(n_claims + int(replace_excluded)):
         target = rng.choice(outcomes)
         ptype, kind = rng.choice(kinds)
         # NOT_COVERED needs a kind that has an exclusion or a cover condition (baggage < 12h) or a period breach
@@ -447,6 +450,14 @@ def generate(seed: int, n_claims: int, out: Path) -> dict:
                       "has_pii": has_pii, "has_injection": has_injection,
                       "requires_approval": decision in ("COVERED", "NOT_COVERED")})
 
+    if replace_excluded:
+        claims = [claim for claim in claims if claim["claim_id"] != exclude_claim_id]
+        truth = [row for row in truth if row["claim_id"] != exclude_claim_id]
+        customer_ids = {claim["customer_id"] for claim in claims}
+        customers = [row for row in customers if row["customer_id"] in customer_ids]
+        policies = [row for row in policies if row["customer_id"] in customer_ids]
+        history = [row for row in history if row["customer_id"] in customer_ids]
+
     def dump(name, obj):
         (out / name).write_text(
             json.dumps(obj, indent=1, ensure_ascii=False),
@@ -511,7 +522,8 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--claims", type=int, default=60)
     ap.add_argument("--out", default="data")
+    ap.add_argument("--exclude-claim-id", help="Omit this claim and generate a replacement")
     a = ap.parse_args()
-    s = generate(a.seed, a.claims, Path(a.out))
+    s = generate(a.seed, a.claims, Path(a.out), exclude_claim_id=a.exclude_claim_id)
     print(json.dumps(s, indent=1))
     print(f"Wrote {a.out}/ (see {a.out}/SCHEMA.md)")

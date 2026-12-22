@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from uuid import uuid4
 
 import psycopg
@@ -15,6 +16,7 @@ from backend.app.contracts import ClauseHit, TriageResult
 def stage_approval(
     dsn: str, result: TriageResult, checkpoint_id: str, fingerprint: str,
     reviewer_id: str, organization: str, ttl_seconds: int,
+    *, enqueue: Callable[[psycopg.Connection, str], None] | None = None,
 ) -> str:
     claim_id, thread_id = result.claim_id, result.thread_id
     claim_version, proposal_version = result.claim_version, result.proposal_version
@@ -47,7 +49,10 @@ def stage_approval(
             if prior[1:] not in ((reviewer_id, action_hash, "approved"),
                                  (reviewer_id, action_hash, "consumed")):
                 raise ReviewError("review_closed")
-            return str(prior[0])
+            approval_id = str(prior[0])
+            if enqueue is not None:
+                enqueue(db, approval_id)
+            return approval_id
         if db.execute("SELECT 1 FROM outcomes WHERE claim_id=%s AND claim_version=%s",
                       (claim_id, fingerprint)).fetchone():
             raise ReviewError("review_closed")
@@ -83,6 +88,8 @@ def stage_approval(
             (approval_id, checkpoint_id, claim_id, fingerprint, proposal_version, action_hash,
              reviewer_id, ttl_seconds, f"checkpoint:{checkpoint_id}"),
         )
+        if enqueue is not None:
+            enqueue(db, approval_id)
         return approval_id
 
 
@@ -158,6 +165,7 @@ class PostgresApprovalBackend:
                    VALUES (%s,%s,%s,%s)""",
                 (outcome_id, claim_id, fingerprint, Jsonb({**payload, "citations": citations})),
             )
+            db.execute("UPDATE claims SET status='approved' WHERE claim_id=%s", (claim_id,))
             amount = payload["payout_amount"]
             if amount:
                 db.execute("INSERT INTO payout_outbox (action_id, amount, destination_ref) VALUES (%s,%s,%s)",

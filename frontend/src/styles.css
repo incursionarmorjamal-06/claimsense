@@ -347,9 +347,15 @@ h3 { font-size: 16px; line-height: 1.35; }
 }
 
 .page-subtitle { margin-top: 7px; color: var(--muted); font-size: 13px; }
+.queue-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 18px;
+}
+
 .queue-summary {
   display: grid;
-  min-width: 146px;
   gap: 1px;
   padding: 10px 14px;
   border: 1px solid var(--line);
@@ -357,8 +363,8 @@ h3 { font-size: 16px; line-height: 1.35; }
   background: var(--paper);
 }
 
-.queue-summary span, .claim-facts span { color: var(--muted); font-size: 11px; }
-.queue-summary strong { font-size: 22px; line-height: 1.2; }
+.queue-summary dt, .claim-facts span { color: var(--muted); font-size: 11px; }
+.queue-summary dd { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.2; }
 
 .workspace-grid {
   display: grid;
@@ -454,10 +460,14 @@ h3 { font-size: 16px; line-height: 1.35; }
 }
 
 .status-pill { color: #395249; background: #e8efeb; }
-.status-open, .status-processing, .status-running, .status-in-progress { color: var(--blue); background: var(--blue-wash); }
-.status-awaiting-approval, .status-needs-info, .status-needs-review, .status-pending { color: var(--amber); background: var(--amber-wash); }
-.status-covered, .status-recorded, .status-done, .status-approved { color: #206044; background: #e0f2e7; }
-.status-not-covered, .status-refer-siu, .status-rejected, .status-error, .status-failed { color: var(--red); background: var(--red-wash); }
+.status-open, .status-processing, .status-running, .status-in-progress,
+.status-payout-in-progress { color: var(--blue); background: var(--blue-wash); }
+.status-awaiting-approval, .status-approval-required, .status-needs-info, .status-needs-review,
+.status-pending, .status-payout-pending, .status-payout-unconfirmed { color: var(--amber); background: var(--amber-wash); }
+.status-covered, .status-recorded, .status-done, .status-approved,
+.status-payout-sent { color: #206044; background: #e0f2e7; }
+.status-not-covered, .status-refer-siu, .status-siu-required, .status-rejected,
+.status-error, .status-failed, .status-payout-failed { color: var(--red); background: var(--red-wash); }
 
 .queue-message, .queue-error {
   margin: 12px;
@@ -774,8 +784,8 @@ h3 { font-size: 16px; line-height: 1.35; }
   .topbar-actions { gap: 0; }
   .signout-button { padding: 6px 8px; font-size: 10px; }
   .page-heading { align-items: stretch; flex-direction: column; gap: 13px; margin-bottom: 15px; }
-  .queue-summary { min-width: 0; grid-template-columns: 1fr auto; align-items: center; }
-  .queue-summary strong { font-size: 18px; }
+  .queue-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .queue-summary dd { font-size: 18px; }
   .workspace-grid { gap: 12px; }
   .panel-heading { padding: 13px; }
   .claim-list { grid-template-columns: 1fr; padding: 5px; }
@@ -830,6 +840,15 @@ h3 { font-size: 16px; line-height: 1.35; }
 .breakdown-list span { color: #394b44; font-weight: 650; }
 .breakdown-list strong { color: var(--ink); font-size: 12px; }
 .diagnostic-controls .claim-actions { display: grid; grid-template-columns: minmax(160px, 1fr) auto minmax(160px, 1fr) auto auto; align-items: end; }
+.mcp-catalog { margin-top: 14px; }
+.mcp-tools { list-style: none; padding: 0; margin: 12px 0 0; }
+.mcp-tools li { border-top: 1px solid var(--line); padding: 12px 0; }
+.mcp-tools summary { cursor: pointer; overflow-wrap: anywhere; }
+.mcp-tools summary code { font-weight: 700; }
+.mcp-tools summary span { display: block; margin: 4px 0 0 17px; }
+.mcp-tools h4 { margin: 12px 0 0; }
+.mcp-tool-runner { margin-top: 14px; }
+.mcp-tool-runner .claim-actions { align-items: end; }
 .diagnostic-field { min-width: 0; }
 .diagnostic-json {
   max-height: 520px;

@@ -122,7 +122,7 @@ export default function App() {
   const [approval, setApproval] = useState<ApprovalState | null>(null);
   const [deliveryState, setDeliveryState] = useState<string | null>(null);
   const [payoutReceipt, setPayoutReceipt] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { kind: "payout-limit" } | null>(null);
   const [note, setNote] = useState("");
   const [editAmount, setEditAmount] = useState("");
   const [announcement, setAnnouncement] = useState("");
@@ -133,7 +133,11 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [autoTriage, setAutoTriageEnabled] = useState<boolean>(getAutoTriage);
+  const [autoTriage, setAutoTriageEnabled] = useState(false);
+  const [autoTriageAvailable, setAutoTriageAvailable] = useState(false);
+  const [autoTriageSaving, setAutoTriageSaving] = useState(false);
+  const [autoTriageError, setAutoTriageError] = useState("");
+  const autoTriageRequest = useRef<AbortController | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const runRef = useRef<RunRef>({ claimId: "", threadId: null, runId: null, cursor: "", cancellation: null });
@@ -142,9 +146,31 @@ export default function App() {
   const selectedIdRef = useRef<string | null>(null);
   const triageLock = useRef(false);
   const submitLock = useRef(false);
-  const autoStartRef = useRef(false);
 
   const claimsVisible = (role === "reviewer" || role === "admin") && view === "claims";
+
+  useEffect(() => {
+    setAutoTriageEnabled(false);
+    setAutoTriageAvailable(false);
+    setAutoTriageSaving(false);
+    setAutoTriageError("");
+    if (!claimsVisible || !reviewerId || !getStoredToken()) return;
+    const controller = new AbortController();
+    autoTriageRequest.current = controller;
+    getAutoTriage(reviewerId, controller.signal)
+      .then(({ enabled, available }) => {
+        if (controller.signal.aborted) return;
+        setAutoTriageEnabled(enabled);
+        setAutoTriageAvailable(available);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAutoTriageError("Auto-triage status unavailable.");
+      });
+    return () => {
+      autoTriageRequest.current = null;
+      controller.abort();
+    };
+  }, [claimsVisible, reviewerId]);
 
   useEffect(() => {
     let active = true;
@@ -171,6 +197,21 @@ export default function App() {
       });
     return () => { active = false; };
   }, [claimsVisible, queueAttempt, reviewerId, role, view]);
+
+  useEffect(() => {
+    if (!claimsVisible || !reviewerId || !getStoredToken()) return;
+    let active = true;
+    let pending = false;
+    const timer = window.setInterval(() => {
+      if (pending) return;
+      pending = true;
+      listClaims(reviewerId)
+        .then((items) => { if (active) { setClaims(items); setQueueError(null); } })
+        .catch((e) => { if (active) setQueueError(String(e)); })
+        .finally(() => { pending = false; });
+    }, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [claimsVisible, queueAttempt, reviewerId]);
 
   const payoutActionId = result?.status === "recorded" ? result.action_id : null;
   const payoutClaimId = result?.claim_id;
@@ -250,7 +291,7 @@ export default function App() {
         : current);
       announce("Cancel request failed.");
     });
-  }, [announce]);
+  }, [announce, reviewerId]);
 
   /** Apply one SSE event. Frames from a previously selected claim are dropped. */
   const handleEvent = useCallback(function applyEvent(ev: StreamEvent) {
@@ -284,6 +325,7 @@ export default function App() {
         setResult(data as unknown as TriageResult);
         break;
       case "approval_required":
+        setQueueAttempt((n) => n + 1);
         run.paused = true;
         setApproval({
           threadId: String(data.thread_id ?? ""),
@@ -348,6 +390,7 @@ export default function App() {
         break;
       }
       case "done": {
+        setQueueAttempt((n) => n + 1);
         run.cancellation = null;
         const d = data as unknown as TriageResult;
         setResult((r) => ({ ...(r ?? ({} as TriageResult)), ...d, thread_id: d.thread_id ?? r?.thread_id ?? "" }));
@@ -389,7 +432,6 @@ export default function App() {
       if (gen !== genRef.current) return;
       setSelected(detail);
       if (previous) {
-        autoStartRef.current = false;
         setNote(previous.note);
         setEditAmount(previous.editAmount);
         if (previous.run.threadId) {
@@ -399,8 +441,12 @@ export default function App() {
           announce(`Reconnecting to triage for ${id}.`);
           attachStart(id, previous.run.requestKey, gen, controller.signal);
         }
+      } else if (detail.latest_run) {
+        runRef.current.threadId = detail.latest_run.thread_id;
+        runRef.current.runId = detail.latest_run.thread_id;
+        runRef.current.requestKey = detail.latest_run.request_key;
+        reloadSnapshot(id, gen, controller.signal);
       } else {
-        autoStartRef.current = autoTriage;
         setPhase("idle");
         announce(`Opened claim ${id}.`);
       }
@@ -432,18 +478,21 @@ export default function App() {
     attachStart(claimId, requestKey, gen, ac.signal);
   };
 
-  // Auto-triage: openClaim arms autoStartRef for a fresh claim; once the
-  // detail has loaded and the workspace is idle, start the run once.
-  useEffect(() => {
-    if (!autoStartRef.current || !selected || phase !== "idle") return;
-    autoStartRef.current = false;
-    runTriage();
-  });
-
-  const toggleAutoTriage = (enabled: boolean) => {
-    setAutoTriageEnabled(enabled);
-    setAutoTriage(enabled);
-    announce(enabled ? "Auto-triage enabled." : "Auto-triage disabled.");
+  const toggleAutoTriage = async (enabled: boolean) => {
+    const controller = autoTriageRequest.current;
+    if (!reviewerId || !controller || autoTriageSaving) return;
+    setAutoTriageSaving(true);
+    setAutoTriageError("");
+    try {
+      await setAutoTriage(reviewerId, enabled, controller.signal);
+      if (controller.signal.aborted) return;
+      setAutoTriageEnabled(enabled);
+      announce(enabled ? "Auto-triage enabled." : "Auto-triage disabled.");
+    } catch {
+      if (!controller.signal.aborted) setAutoTriageError("Could not update auto-triage.");
+    } finally {
+      if (!controller.signal.aborted) setAutoTriageSaving(false);
+    }
   };
 
   const attachStart = (claimId: string, requestKey: string, gen: number, signal: AbortSignal) => {
@@ -467,17 +516,30 @@ export default function App() {
             (ev) => { if (gen === genRef.current) handleEvent(ev); }, signal, run.cursor);
         }
       })
-      .catch((e) => {
+      .catch(async (e) => {
         if (signal.aborted || gen !== genRef.current) return;
         triageLock.current = false;
         runRef.current.cancellation = null;
         if (e instanceof ApiError && e.status === 409) {
-          reloadSnapshot(claimId, gen, signal);
-        } else {
-          setError(String(e));
-          setPhase("error");
-          announce("Triage failed to start.");
+          try {
+            const detail = await getClaim(claimId, reviewerId ?? "");
+            if (signal.aborted || gen !== genRef.current) return;
+            if (detail.latest_run) {
+              setSelected(detail);
+              runRef.current.threadId = detail.latest_run.thread_id;
+              runRef.current.runId = detail.latest_run.thread_id;
+              runRef.current.requestKey = detail.latest_run.request_key;
+              reloadSnapshot(claimId, gen, signal);
+              return;
+            }
+          } catch (reloadError) {
+            e = reloadError;
+          }
         }
+        if (signal.aborted || gen !== genRef.current) return;
+        setError(String(e));
+        setPhase("error");
+        announce("Triage failed to start.");
       });
   };
 
@@ -562,6 +624,16 @@ export default function App() {
     setPhase("submitting");
     setError(null);
     announce(`Submitting ${choice} for proposal v${a.proposalVersion ?? "?"}.`);
+    const timeout = window.setTimeout(() => {
+      if (gen !== genRef.current || ac.signal.aborted) return;
+      ac.abort();
+      submitLock.current = false;
+      setError("Approval is taking longer than expected. Checking the current server state.");
+      setPhase("running");
+      const recovery = new AbortController();
+      abortRef.current = recovery;
+      reloadSnapshot(claimId, gen, recovery.signal);
+    }, 30000);
     submitApproval(a.threadId, claimId, reviewerId ?? "", requestKey,
       {
         choice,
@@ -572,6 +644,7 @@ export default function App() {
       },
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal, runRef.current.cursor)
       .then((res) => {
+        window.clearTimeout(timeout);
         if (ac.signal.aborted || gen !== genRef.current) return;
         submitLock.current = false;
         runRef.current.cursor = res.cursor;
@@ -579,6 +652,7 @@ export default function App() {
         if (res.runId) runRef.current.runId = res.runId;
       })
       .catch((e) => {
+        window.clearTimeout(timeout);
         if (ac.signal.aborted || gen !== genRef.current) return;
         submitLock.current = false;
         if (e instanceof ApiError && e.status === 409) {
@@ -589,7 +663,11 @@ export default function App() {
           announce("Proposal changed. Reloading the current snapshot.");
           reloadSnapshot(claimId, gen, ac.signal);
         } else {
-          setError(String(e));
+          if (e instanceof ApiError && e.status === 422 && e.message === "payout exceeds reviewer limit") {
+            setError({ kind: "payout-limit" });
+          } else {
+            setError(String(e));
+          }
           setPhase("awaiting_approval");
           announce("Approval submission failed.");
         }
@@ -599,10 +677,25 @@ export default function App() {
   const busy = phase === "running" || phase === "cancelling" || phase === "submitting";
   const review = phase === "awaiting_approval" || phase === "submitting" ? approval : null;
   const initialStage = review ? "decision" : result ? "recommendation" : "activity";
-  const statusOptions = [...new Set(claims.map((claim) => claim.status).filter(Boolean))].sort();
+  const selectedStatus = selected
+    ? (claims.find((claim) => claim.claim_id === selected.claim_id)?.status ?? selected.status)
+    : "";
+  const formatStatus = (value: string) =>
+    value.replace(/[_-]+/g, " ")
+      .replace(/\b\w/g, (letter) => letter.toUpperCase())
+      .replace(/\bsiu\b/gi, "SIU");
+  const availableStatuses = new Set(claims.map((claim) => claim.status).filter(Boolean));
+  if (statusFilter !== "all") availableStatuses.add(statusFilter);
+  const statusOptions = [...availableStatuses].sort();
+  const queueCounts = [
+    { label: "Claims in queue", count: claims.length },
+    { label: "Open", count: claims.filter(({ status }) => status === "open").length },
+    { label: "Awaiting approval", count: claims.filter(({ status }) => status === "approval_required").length },
+    { label: "Needs information", count: claims.filter(({ status }) => status === "needs_info").length },
+  ];
   const normalizedQuery = queueQuery.trim().toLocaleLowerCase();
   const visibleClaims = claims.filter((claim) => {
-    const matchesQuery = [claim.claim_id, claim.product, claim.claim_type, claim.status]
+    const matchesQuery = [claim.claim_id, claim.product, claim.claim_type, claim.status, formatStatus(claim.status)]
       .some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
     return matchesQuery && (statusFilter === "all" || claim.status === statusFilter);
   });
@@ -612,8 +705,6 @@ export default function App() {
       ? Math.max(0, Math.floor((Date.now() - timestamp) / 86400000))
       : null;
   };
-  const formatStatus = (value: string) =>
-    value.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
   const statusClass = (value: string) =>
     value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -696,7 +787,7 @@ export default function App() {
             </p>
 
             {authNotice && <p className="signin-notice" role="status">{authNotice}</p>}
-            {error && <p className="signin-error" role="alert">{error}</p>}
+            {typeof error === "string" && <p className="signin-error" role="alert">{error}</p>}
 
             <form className="signin-form" onSubmit={signIn}>
               <div className="signin-field">
@@ -823,10 +914,12 @@ export default function App() {
               <input
                 type="checkbox"
                 checked={autoTriage}
+                disabled={!autoTriageAvailable || autoTriageSaving}
                 onChange={(e) => toggleAutoTriage(e.target.checked)}
               />
               Auto-triage
             </label>
+            {autoTriageError && <span role="status">{autoTriageError}</span>}
             <button type="button" className="signout-button" onClick={signOut}>Sign out</button>
           </div>
         </header>
@@ -838,11 +931,16 @@ export default function App() {
               <h1>Claims workspace</h1>
               <p className="page-subtitle">Review claim evidence, triage recommendations, and proposed decisions.</p>
             </div>
-            <div className="queue-summary" aria-label={`${claims.length} claims in queue`}>
-              <span>Claims in queue</span>
-              <strong>{claims.length}</strong>
-            </div>
           </header>
+
+          <dl className="queue-stats" aria-label="Claims queue counts">
+            {queueCounts.map(({ label, count }) => (
+              <div key={label} className="queue-summary">
+                <dt>{label}</dt>
+                <dd>{queueLoading || queueError ? "—" : count}</dd>
+              </div>
+            ))}
+          </dl>
 
           <div className="workspace-grid">
             <section className="queue-panel" aria-labelledby="queue-title">
@@ -939,7 +1037,7 @@ export default function App() {
             </p>
           </div>
         )}
-        {error && (
+        {typeof error === "string" && (
           <div className="error-banner" role="alert">
             <strong>Unable to complete this action</strong>
             <p>{error}</p>
@@ -952,7 +1050,7 @@ export default function App() {
                 <p className="eyebrow">Claim review · {selected.claim_id}</p>
                 <div className="claim-title-line">
                   <h2>{selected.claim_id}</h2>
-                  <span className={`status-pill status-${statusClass(selected.status)}`}>{formatStatus(selected.status)}</span>
+                  <span className={`status-pill status-${statusClass(selectedStatus)}`}>{formatStatus(selectedStatus)}</span>
                 </div>
                 <p className="claim-policy">{selected.product} · {formatStatus(selected.claim_type)} · Policy {selected.policy_number}</p>
               </div>
@@ -1154,6 +1252,12 @@ export default function App() {
                               Reject
                             </button>
                           </div>
+                          {typeof error === "object" && error?.kind === "payout-limit" && (
+                            <div className="error-banner" role="alert">
+                              <strong>Payout exceeds your approval limit</strong>
+                              <p>Ask a reviewer with a sufficient payout limit to approve this proposal.</p>
+                            </div>
+                          )}
                         </li>
                       </ol>
                     ) : <p className="muted-copy">{busy ? "Review controls will appear when a proposal requires approval." : "There is no proposal awaiting approval."}</p>,

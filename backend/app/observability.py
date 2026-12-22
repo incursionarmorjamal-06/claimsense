@@ -222,6 +222,20 @@ def model_generation(model: str):
     )
 
 
+def triage_redis_span(
+    thread_id: str,
+    operation: Literal["publish", "pickup", "ack"],
+    *,
+    source: Literal["read", "reclaim"] | None = None,
+):
+    metadata = {"workflow": "triage"}
+    if source is not None:
+        metadata["delivery_source"] = source
+    return _observation(
+        trace_id=trace_id_for_run(thread_id), name=f"triage.redis.{operation}", metadata=metadata,
+    )
+
+
 def payout_span(
     action_id: str,
     lease_epoch: int,

@@ -5,6 +5,7 @@ import type {
   AdminUserInput,
   AppRole,
   ClaimDiagnostics,
+  McpTool,
   RoiDashboard,
   RunDiagnostics,
   StuckDiagnostics,
@@ -16,13 +17,15 @@ import {
   getRoiDashboard,
   getRunDiagnostics,
   getStuckDiagnostics,
+  listMcpTools,
   listUsers,
+  runMcpTool,
   updateUser,
 } from "./api";
 
 const inr = (n: number) => `INR ${n.toLocaleString("en-IN")}`;
 const usd = (n: number | null | undefined) =>
-  n == null ? "Unavailable" : `$${n.toFixed(4)}`;
+  n == null ? "No cost records" : `$${n.toFixed(4)}`;
 
 function formatRole(role: string): string {
   return role.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -181,10 +184,9 @@ export function LeaderDashboard({
             <MetricCard label="Recorded payout amount" value={inr(data.outcomes.payout_amount_total)} detail={`${data.outcomes.total} outcomes`} />
             <MetricCard label="Decisions recorded" value={String(data.outcomes.total)} detail={Object.entries(data.outcomes.by_decision).map(([k, v]) => `${formatStatus(k)} ${v}`).join(" · ") || "None yet"} />
             <MetricCard label="Payout delivery success" value={deliverySuccess == null ? "No payouts" : `${deliverySuccess}%`} detail={`${payoutSucceeded}/${payoutTotal} succeeded`} />
-            <MetricCard label="Assessment cost" value={usd(data.cost.total_cost_usd)} detail={`${data.cost.assessed_runs} assessed runs`} />
-            <MetricCard label="Cost per decision" value={usd(data.cost.avg_cost_usd)} detail={data.cost.avg_latency_ms != null ? `avg ${data.cost.avg_latency_ms} ms` : "latency unavailable"} />
+            <MetricCard label="Accounted assessment cost" value={usd(data.cost.runs_with_cost ? data.cost.total_cost_usd : null)} detail={`${data.cost.runs_with_cost} of ${data.cost.assessed_runs} runs accounted for`} />
+            <MetricCard label="Average accounted cost per run" value={usd(data.cost.avg_cost_usd)} detail={data.cost.avg_latency_ms != null ? `avg ${data.cost.avg_latency_ms} ms latency` : "No latency records"} />
             <MetricCard label="Oldest open claim" value={data.queue.oldest_open_days == null ? "—" : `${data.queue.oldest_open_days}d`} detail="Days since incident" />
-            <MetricCard label="Unknown usage runs" value={String(data.cost.unknown_usage_runs)} detail="Runs without measured usage" />
           </section>
 
           <div className="dashboard-columns">
@@ -222,6 +224,118 @@ export function LeaderDashboard({
         </div>
       )}
     </WorkspaceShell>
+  );
+}
+
+function McpToolRunner({ reviewerId, tool }: { reviewerId: string; tool: McpTool }) {
+  const needsClaim = Array.isArray(tool.input_schema.required)
+    && tool.input_schema.required.includes("claim_id");
+  const [claimId, setClaimId] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [response, setResponse] = useState<{ result: unknown } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (loading || (needsClaim && !claimId.trim())) return;
+    setLoading(true);
+    setResponse(null);
+    setError(null);
+    try {
+      setResponse(await runMcpTool(reviewerId, tool.name, needsClaim ? { claim_id: claimId.trim() } : {}));
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form className="mcp-tool-runner" onSubmit={submit}>
+      <div className="claim-actions">
+        {needsClaim && (
+          <label className="field diagnostic-field">
+            Claim ID
+            <input required value={claimId} disabled={loading} onChange={(event) => setClaimId(event.target.value)} />
+          </label>
+        )}
+        <button type="submit" className="button button-primary" disabled={loading || (needsClaim && !claimId.trim())}>
+          {loading ? "Running…" : "Run tool"}
+        </button>
+      </div>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {response && (
+        <>
+          <h4 role="status">Tool result</h4>
+          <pre className="diagnostic-json">{JSON.stringify(response.result, null, 2)}</pre>
+        </>
+      )}
+    </form>
+  );
+}
+
+function McpToolCatalog({ reviewerId }: { reviewerId: string }) {
+  const [tools, setTools] = useState<McpTool[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [request, setRequest] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listMcpTools(reviewerId, controller.signal).then(
+      (catalog) => {
+        if (!controller.signal.aborted) setTools(catalog);
+      },
+      (failure) => {
+        if (!controller.signal.aborted) setError(String(failure));
+      },
+    );
+    return () => controller.abort();
+  }, [reviewerId, request]);
+
+  const loading = tools === null && error === null;
+  const refresh = () => {
+    setTools(null);
+    setError(null);
+    setRequest((previous) => previous + 1);
+  };
+
+  return (
+    <section className="surface-card mcp-catalog" aria-labelledby="mcp-tools-title">
+      <div className="card-heading">
+        <h3 id="mcp-tools-title">MCP tools{tools && ` (${tools.length})`}</h3>
+        <button type="button" className="button button-secondary" onClick={refresh} disabled={loading}>
+          {error ? "Retry" : "Refresh tools"}
+        </button>
+      </div>
+      {loading && <p role="status">Loading MCP tools…</p>}
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {tools?.length === 0 && <p>The MCP server returned no tools.</p>}
+      {tools && tools.length > 0 && (
+        <ul className="mcp-tools">
+          {tools.map((tool) => (
+            <li key={tool.name}>
+              <details>
+                <summary>
+                  <code>{tool.name}</code>
+                  {tool.description && <span>{tool.description}</span>}
+                </summary>
+                <h4>Input schema</h4>
+                <pre className="diagnostic-json">{JSON.stringify(tool.input_schema, null, 2)}</pre>
+                {tool.output_schema && (
+                  <>
+                    <h4>Output schema</h4>
+                    <pre className="diagnostic-json">{JSON.stringify(tool.output_schema, null, 2)}</pre>
+                  </>
+                )}
+                {tool.runnable
+                  ? <McpToolRunner reviewerId={reviewerId} tool={tool} />
+                  : <p>Runs through the approval or delivery workflow.</p>}
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -270,9 +384,12 @@ export function DevConsole({
     <WorkspaceShell
       role={role} activeView={activeView} reviewerId={reviewerId}
       onNavigate={onNavigate} onSignOut={onSignOut}
-      title="Dev diagnostics" subtitle="Check claim/run state before deep-diving into logs."
+      title="Dev diagnostics" subtitle="Inspect MCP tools and check claim and run state."
     >
-      <section className="surface-card diagnostic-controls">
+      <McpToolCatalog key={reviewerId} reviewerId={reviewerId} />
+
+      <section className="surface-card diagnostic-controls" aria-labelledby="diagnostic-controls-title">
+        <h3 id="diagnostic-controls-title">Claim and run diagnostics</h3>
         <div className="claim-actions">
           <label className="field diagnostic-field">
             Claim ID

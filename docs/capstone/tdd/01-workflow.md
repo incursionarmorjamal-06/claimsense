@@ -13,7 +13,9 @@ Implement BRD §2/GEN-2.2 and §2.4 in `backend/app/agent/`. The graph owns tran
 
 ## Graph and recovery
 
-Use LangGraph StateGraph conditional edges. Load → screen → compute fraud and period facts → retrieve applicable clauses for every branch → assess remaining conditions if needed → settle → validate. Hard failures route directly to halt. Even early fraud and period decisions need a deciding clause. Assess-only mode returns here with an in-memory state and read tools. Interactive mode saves the proposal and interrupts. On Command(resume=...) resolve the stored review through 03B. A revised proposal interrupts again. An approved decision goes through MCP record_decision once. Remove direct payout calls from the graph. Check durable status before replaying any node after restart.
+Use LangGraph StateGraph conditional edges. Load → screen → compute fraud and period facts → retrieve applicable clauses for every branch → assess remaining conditions if needed → settle → validate. Hard failures route directly to halt. Even early fraud and period decisions need a deciding clause. Assess-only mode returns here with an in-memory state and read tools. Interactive mode saves the proposal and interrupts. On Command(resume=...) resolve the stored review through 03B. A revised proposal interrupts again. An approved decision goes through MCP record_decision once. Remove direct payout calls from the graph. Check durable status before replaying any node after restart. Interactive starts
+and approval resumes are delivered to the dedicated worker through the
+[TDD 11 triage stream](11-redis-triage-dispatch.md).
 
 Use the BRD thresholds in [business rules](../templates/brief.md). Cover day 15/16, prior count 2/3, reporting delay 30/31, both inclusive policy boundaries, all depreciation tiers, caps, deductibles and baggage delay just below and at 12 hours. Include mixed cases where several branches match. Use a fixed retrieval double and saved model responses.
 
