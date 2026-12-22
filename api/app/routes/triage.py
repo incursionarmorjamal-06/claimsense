@@ -104,6 +104,7 @@ def _result_from_state(state: dict, thread_id: str, started: float) -> TriageRes
         payout_amount=int(state.get("payout_amount", 0) or 0),
         primary_clause=state.get("primary_clause", ""),
         cited_clauses=state.get("cited_clauses", []),
+        citation_snapshots=state.get("retrieved", []),
         missing_documents=state.get("missing_documents", []),
         fraud_indicators=state.get("fraud_list", state.get("fraud_indicators", [])),
         rationale=state.get("rationale", ""),

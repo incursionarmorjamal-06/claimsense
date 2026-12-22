@@ -7,7 +7,9 @@ Baseline numbers to be filled after the first end-to-end run. The harness emits
 decision accuracy and failed-case count, exact and ±1 INR payout accuracy,
 exact primary-clause accuracy, missing-docs match, claim-level fraud
 recall/precision, separate indicator-overlap recall/precision, and
-single-indicator false referrals. Undefined rates are `null`; timeouts and
+single-indicator false referrals. Citation validity requires the response
+to carry scoped clause snapshots, each cited ID, and matching policy revision
+and content hash. Undefined rates are `null`; timeouts and
 invalid responses remain failures in eligible metrics. Citation ID, revision,
 and hash validity must be reported separately from primary-clause equality.
 Latency is reported at p50/p95 per brief 9.1.

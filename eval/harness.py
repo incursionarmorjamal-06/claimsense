@@ -8,11 +8,14 @@ Scoring functions are pure and unit-tested by scoring ground truth against itsel
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import time
 import urllib.request
 from pathlib import Path
+
+from api.app.retrieval.clauses import load_clauses
 
 GOLDEN = Path(__file__).parent / "golden_set.jsonl"
 DECISIONS = {"COVERED", "NOT_COVERED", "NEEDS_INFO", "REFER_SIU"}
@@ -20,6 +23,50 @@ DECISIONS = {"COVERED", "NOT_COVERED", "NEEDS_INFO", "REFER_SIU"}
 
 def _ratio(numerator: int, denominator: int) -> float | None:
     return round(numerator / denominator, 4) if denominator else None
+
+
+def _citation_validity(claim_id: str, got: dict) -> bool:
+    cited = got.get("cited_clauses")
+    primary = got.get("primary_clause")
+    snapshots = got.get("citation_snapshots")
+    if not isinstance(cited, list) or not cited or not isinstance(primary, str) or not primary:
+        return False
+    if not isinstance(snapshots, list):
+        return False
+
+    data_dir = Path(os.environ.get("DATA_DIR", "./data"))
+    claims_path = data_dir / "claims.json"
+    policies_path = data_dir / "policies.json"
+    if not claims_path.exists() or not policies_path.exists():
+        return False
+    claims = {row["claim_id"]: row for row in json.loads(claims_path.read_text())}
+    policies = {row["policy_number"]: row for row in json.loads(policies_path.read_text())}
+    claim = claims.get(claim_id)
+    if claim is None:
+        return False
+    policy = policies.get(claim.get("policy_number"), {})
+    expected_revision = policy.get("policy_version")
+    if not expected_revision:
+        return False
+
+    clauses = {clause.clause_id: clause for clause in load_clauses(data_dir)}
+    snapshot_by_id = {
+        row.get("clause_id"): row
+        for row in snapshots
+        if isinstance(row, dict) and isinstance(row.get("clause_id"), str)
+    }
+    if primary not in cited:
+        return False
+    for clause_id in cited:
+        clause = clauses.get(clause_id)
+        snapshot = snapshot_by_id.get(clause_id)
+        if clause is None or snapshot is None:
+            return False
+        if snapshot.get("policy_version") != expected_revision:
+            return False
+        if snapshot.get("content_hash") != hashlib.sha256(clause.text.encode()).hexdigest():
+            return False
+    return True
 
 
 def score_case(expected: dict, got: dict) -> dict:
@@ -38,6 +85,7 @@ def score_case(expected: dict, got: dict) -> dict:
         "payout_correct": None,
         "payout_exact": None,
         "primary_clause_correct": expected["primary_clause"] == got.get("primary_clause"),
+        "citation_valid": _citation_validity(expected["claim_id"], got),
         "missing_docs_match": None,
         "fraud_indicators_expected": sorted(expected_indicators),
         "fraud_indicators_got": sorted(got_indicators),
@@ -93,6 +141,7 @@ def aggregate(results: list[dict]) -> dict:
         "payout_accuracy": rate("payout_correct"),
         "payout_exact_accuracy": rate("payout_exact"),
         "primary_clause_accuracy": rate("primary_clause_correct"),
+        "citation_validity": rate("citation_valid"),
         "missing_docs_match": rate("missing_docs_match"),
         "fraud_recall": _ratio(referral_tp, referral_tp + referral_fn),
         "fraud_precision": _ratio(referral_tp, referral_tp + referral_fp),

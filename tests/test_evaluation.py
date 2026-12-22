@@ -30,6 +30,19 @@ def test_primary_clause_requires_exact_primary_match():
     assert report["primary_clause_accuracy"] == 0
 
 
+def test_missing_citation_snapshot_is_a_failure():
+    expected = _case(primary_clause="MOTOR-2.1")
+    got = {
+        "decision": "COVERED",
+        "primary_clause": "MOTOR-2.1",
+        "cited_clauses": ["MOTOR-2.1"],
+    }
+
+    result = harness.score_case(expected, got)
+
+    assert result["citation_valid"] is False
+
+
 def test_referral_rates_and_indicator_overlap_are_separate():
     cases = [
         (_case("REFER_SIU", fraud_indicators=["a", "b"]), {
