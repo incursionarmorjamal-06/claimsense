@@ -78,6 +78,27 @@ start. The only scope limitation: the bootstrap admin sees just
 `CLM-20260004`; a failure-demo claim (NEEDS_INFO/SIU) requires a reviewer
 scoped to one — see `rehearsal-checklist.md`.
 
+## Addendum — Compose smoke re-verification (2026-12-22, later same day)
+
+`CLAIMSENSE_COMPOSE_SMOKE=1 uv run --locked pytest
+tests/test_ops_compose.py::test_key_free_compose_startup_and_safe_replay`
+was re-run against candidate `1af256e`:
+
+- **First two runs FAILED** at `compose up --build -d` with
+  `Bind for 127.0.0.1:8091 failed: port is already allocated` — the smoke
+  project's `mobile` service collides with the already-running observability
+  stack's `claimsense-mobile-1` (fixed default `MOBILE_PUBLISHED_PORT=8091`,
+  not set by the smoke env). Environment conflict, not a code defect.
+- **Third run PASSED** (1 passed in ~72 s) after `docker stop
+  claimsense-mobile-1` freed the port; mobile was restarted afterwards and
+  the full observability stack re-verified healthy (`/health` 200,
+  `llm_mode: live`, frontend 200).
+
+**Test robustness finding:** the smoke test allocates free ports for the API
+and frontend but not for `mobile`; it fails whenever any local stack already
+holds 8091. Recommend adding a `MOBILE_PUBLISHED_PORT` free-port allocation
+to `tests/test_ops_compose.py` (small test-only change, needs owner review).
+
 ## Remaining gaps (human/VM only)
 
 - **VM deployment: NOT DONE — requires VM access.** `compose.production.yml`

@@ -148,8 +148,10 @@ def test_key_free_compose_startup_and_safe_replay():
     claim_id = _approval_claim()
     api_port = _available_port()
     frontend_port = _available_port()
-    while frontend_port == api_port:
+    mobile_port = _available_port()
+    while len({api_port, frontend_port, mobile_port}) < 3:
         frontend_port = _available_port()
+        mobile_port = _available_port()
     with tempfile.TemporaryDirectory() as temp_dir:
         env_file = Path(temp_dir) / "compose.env"
         env_file.write_text(
@@ -163,6 +165,8 @@ def test_key_free_compose_startup_and_safe_replay():
                     f"API_PUBLISHED_PORT={api_port}",
                     "FRONTEND_BIND_ADDRESS=127.0.0.1",
                     f"FRONTEND_PUBLISHED_PORT={frontend_port}",
+                    "MOBILE_BIND_ADDRESS=127.0.0.1",
+                    f"MOBILE_PUBLISHED_PORT={mobile_port}",
                     f"MCP_READ_CLAIM_IDS={claim_id}",
                     f"AUTH_BOOTSTRAP_CLAIM_IDS={claim_id}",
                     "AUTH_BOOTSTRAP_PAYOUT_LIMIT=1000000000",
@@ -421,8 +425,10 @@ def test_key_free_compose_startup_and_safe_replay():
             failure_project = f"{project}-migration-failure"
             failure_api_port = _available_port()
             failure_frontend_port = _available_port()
-            while failure_frontend_port == failure_api_port:
+            failure_mobile_port = _available_port()
+            while len({failure_api_port, failure_frontend_port, failure_mobile_port}) < 3:
                 failure_frontend_port = _available_port()
+                failure_mobile_port = _available_port()
             failure_env = Path(temp_dir) / "migration-failure.env"
             failure_env.write_text(
                 env_file.read_text(encoding="utf-8")
@@ -431,7 +437,9 @@ def test_key_free_compose_startup_and_safe_replay():
                 .replace(f"API_PUBLISHED_PORT={api_port}",
                          f"API_PUBLISHED_PORT={failure_api_port}")
                 .replace(f"FRONTEND_PUBLISHED_PORT={frontend_port}",
-                         f"FRONTEND_PUBLISHED_PORT={failure_frontend_port}"),
+                         f"FRONTEND_PUBLISHED_PORT={failure_frontend_port}")
+                .replace(f"MOBILE_PUBLISHED_PORT={mobile_port}",
+                         f"MOBILE_PUBLISHED_PORT={failure_mobile_port}"),
                 encoding="utf-8",
             )
             failure_override = Path(temp_dir) / "migration-failure.yml"

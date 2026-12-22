@@ -1,0 +1,722 @@
+[
+ {
+  "customer_id": "C-10000",
+  "name": "Rahul Iyer",
+  "city": "Pune",
+  "email": "rahul.iyer69@example.in",
+  "phone": "+91 6492655486",
+  "pan": "SBQGB2408N",
+  "aadhaar": "5425 2144 4943"
+ },
+ {
+  "customer_id": "C-10001",
+  "name": "Priya Reddy",
+  "city": "Kochi",
+  "email": "priya.reddy92@example.in",
+  "phone": "+91 6705985840",
+  "pan": "BTGPV9711N",
+  "aadhaar": "8367 6146 8628"
+ },
+ {
+  "customer_id": "C-10002",
+  "name": "Kavya Kulkarni",
+  "city": "Kolkata",
+  "email": "kavya.kulkarni89@example.in",
+  "phone": "+91 8738199795",
+  "pan": "PSZOC2533I",
+  "aadhaar": "5883 2064 1994"
+ },
+ {
+  "customer_id": "C-10003",
+  "name": "Priya Banerjee",
+  "city": "Chennai",
+  "email": "priya.banerjee20@example.in",
+  "phone": "+91 6289212348",
+  "pan": "EHVHA8945S",
+  "aadhaar": "3493 5304 5619"
+ },
+ {
+  "customer_id": "C-10004",
+  "name": "Meera Reddy",
+  "city": "Kolkata",
+  "email": "meera.reddy77@example.in",
+  "phone": "+91 6209929256",
+  "pan": "ASERD6957T",
+  "aadhaar": "2208 2152 4407"
+ },
+ {
+  "customer_id": "C-10005",
+  "name": "Varun Nair",
+  "city": "Kochi",
+  "email": "varun.nair3@example.in",
+  "phone": "+91 7667212062",
+  "pan": "LEWRA9652J",
+  "aadhaar": "7266 2491 5278"
+ },
+ {
+  "customer_id": "C-10006",
+  "name": "Aarav Singh",
+  "city": "Ahmedabad",
+  "email": "aarav.singh34@example.in",
+  "phone": "+91 7843589769",
+  "pan": "TLOZX6726L",
+  "aadhaar": "2659 4612 2673"
+ },
+ {
+  "customer_id": "C-10007",
+  "name": "Fatima Joshi",
+  "city": "Bengaluru",
+  "email": "fatima.joshi71@example.in",
+  "phone": "+91 7122974508",
+  "pan": "AZXUD9627X",
+  "aadhaar": "9648 3281 8107"
+ },
+ {
+  "customer_id": "C-10008",
+  "name": "Kavya Khan",
+  "city": "Kochi",
+  "email": "kavya.khan66@example.in",
+  "phone": "+91 6572580523",
+  "pan": "YFTAY3454F",
+  "aadhaar": "3159 8757 2971"
+ },
+ {
+  "customer_id": "C-10009",
+  "name": "Siddharth Chopra",
+  "city": "Kochi",
+  "email": "siddharth.chopra62@example.in",
+  "phone": "+91 7850779486",
+  "pan": "QIRGO3246N",
+  "aadhaar": "2996 7428 8243"
+ },
+ {
+  "customer_id": "C-10010",
+  "name": "Imran Banerjee",
+  "city": "Kolkata",
+  "email": "imran.banerjee54@example.in",
+  "phone": "+91 7482912221",
+  "pan": "KCXLA6537R",
+  "aadhaar": "5757 8216 1296"
+ },
+ {
+  "customer_id": "C-10011",
+  "name": "Rahul Khan",
+  "city": "Kochi",
+  "email": "rahul.khan66@example.in",
+  "phone": "+91 9852067507",
+  "pan": "KCIBZ4003N",
+  "aadhaar": "9334 2186 5406"
+ },
+ {
+  "customer_id": "C-10012",
+  "name": "Siddharth Chopra",
+  "city": "Bengaluru",
+  "email": "siddharth.chopra35@example.in",
+  "phone": "+91 8962943697",
+  "pan": "AIBAA9284R",
+  "aadhaar": "3552 9425 8778"
+ },
+ {
+  "customer_id": "C-10013",
+  "name": "Varun Das",
+  "city": "Mumbai",
+  "email": "varun.das59@example.in",
+  "phone": "+91 7269149705",
+  "pan": "IOAIL6389R",
+  "aadhaar": "4650 5005 1564"
+ },
+ {
+  "customer_id": "C-10014",
+  "name": "Nikhil Menon",
+  "city": "Pune",
+  "email": "nikhil.menon75@example.in",
+  "phone": "+91 7806032141",
+  "pan": "WZTMY6343X",
+  "aadhaar": "6048 3448 5655"
+ },
+ {
+  "customer_id": "C-10015",
+  "name": "Fatima Menon",
+  "city": "Ahmedabad",
+  "email": "fatima.menon34@example.in",
+  "phone": "+91 6590644740",
+  "pan": "ZCXQR2506V",
+  "aadhaar": "6308 2082 8763"
+ },
+ {
+  "customer_id": "C-10016",
+  "name": "Lakshmi Khan",
+  "city": "Mumbai",
+  "email": "lakshmi.khan62@example.in",
+  "phone": "+91 6621621687",
+  "pan": "IVDWG9021J",
+  "aadhaar": "7807 9462 5678"
+ },
+ {
+  "customer_id": "C-10017",
+  "name": "Ananya Joshi",
+  "city": "Chennai",
+  "email": "ananya.joshi64@example.in",
+  "phone": "+91 9523140736",
+  "pan": "AFAPV8385M",
+  "aadhaar": "4473 3305 7818"
+ },
+ {
+  "customer_id": "C-10018",
+  "name": "Arjun Rao",
+  "city": "Kochi",
+  "email": "arjun.rao41@example.in",
+  "phone": "+91 7930199614",
+  "pan": "LZNAZ7554R",
+  "aadhaar": "6499 4333 2320"
+ },
+ {
+  "customer_id": "C-10019",
+  "name": "Nikhil Nair",
+  "city": "Pune",
+  "email": "nikhil.nair27@example.in",
+  "phone": "+91 9690973051",
+  "pan": "HOKYO8002E",
+  "aadhaar": "6487 4152 4999"
+ },
+ {
+  "customer_id": "C-10020",
+  "name": "Rohan Singh",
+  "city": "Chennai",
+  "email": "rohan.singh50@example.in",
+  "phone": "+91 9793413569",
+  "pan": "ONJAE1528N",
+  "aadhaar": "7812 8754 9025"
+ },
+ {
+  "customer_id": "C-10021",
+  "name": "Ananya Patel",
+  "city": "Hyderabad",
+  "email": "ananya.patel68@example.in",
+  "phone": "+91 7516699823",
+  "pan": "IHZTA1171R",
+  "aadhaar": "4470 8547 5564"
+ },
+ {
+  "customer_id": "C-10022",
+  "name": "Pooja Gupta",
+  "city": "Hyderabad",
+  "email": "pooja.gupta99@example.in",
+  "phone": "+91 7347829072",
+  "pan": "OHIYJ2785T",
+  "aadhaar": "6061 4068 4658"
+ },
+ {
+  "customer_id": "C-10023",
+  "name": "Meera Reddy",
+  "city": "Mumbai",
+  "email": "meera.reddy11@example.in",
+  "phone": "+91 8186718578",
+  "pan": "LNDRY4398M",
+  "aadhaar": "4921 6057 8085"
+ },
+ {
+  "customer_id": "C-10024",
+  "name": "Priya Singh",
+  "city": "Kolkata",
+  "email": "priya.singh79@example.in",
+  "phone": "+91 6381505551",
+  "pan": "XWWKI5872A",
+  "aadhaar": "7911 2070 1397"
+ },
+ {
+  "customer_id": "C-10025",
+  "name": "Imran Gupta",
+  "city": "Delhi",
+  "email": "imran.gupta97@example.in",
+  "phone": "+91 7365544423",
+  "pan": "NCUBP9922K",
+  "aadhaar": "3316 7988 2723"
+ },
+ {
+  "customer_id": "C-10026",
+  "name": "Isha Menon",
+  "city": "Bengaluru",
+  "email": "isha.menon37@example.in",
+  "phone": "+91 7450402672",
+  "pan": "CMIHQ9623H",
+  "aadhaar": "7321 2647 8600"
+ },
+ {
+  "customer_id": "C-10027",
+  "name": "Farhan Khan",
+  "city": "Mumbai",
+  "email": "farhan.khan27@example.in",
+  "phone": "+91 8141055588",
+  "pan": "TXUGA6361N",
+  "aadhaar": "7556 7091 4033"
+ },
+ {
+  "customer_id": "C-10028",
+  "name": "Tanvi Joshi",
+  "city": "Delhi",
+  "email": "tanvi.joshi54@example.in",
+  "phone": "+91 6923197717",
+  "pan": "ZLUGM7635G",
+  "aadhaar": "9716 1096 8113"
+ },
+ {
+  "customer_id": "C-10029",
+  "name": "Diya Pillai",
+  "city": "Kolkata",
+  "email": "diya.pillai7@example.in",
+  "phone": "+91 9192657934",
+  "pan": "WTWFU4638T",
+  "aadhaar": "5313 4213 8748"
+ },
+ {
+  "customer_id": "C-10030",
+  "name": "Meera Sharma",
+  "city": "Mumbai",
+  "email": "meera.sharma80@example.in",
+  "phone": "+91 9599583224",
+  "pan": "HOYTY8508F",
+  "aadhaar": "8639 8753 7559"
+ },
+ {
+  "customer_id": "C-10031",
+  "name": "Pooja Das",
+  "city": "Bengaluru",
+  "email": "pooja.das88@example.in",
+  "phone": "+91 7170347488",
+  "pan": "LTYIF6305T",
+  "aadhaar": "4252 8477 3352"
+ },
+ {
+  "customer_id": "C-10032",
+  "name": "Aditya Reddy",
+  "city": "Hyderabad",
+  "email": "aditya.reddy69@example.in",
+  "phone": "+91 9892338917",
+  "pan": "ZLIML3395L",
+  "aadhaar": "4710 2333 8246"
+ },
+ {
+  "customer_id": "C-10033",
+  "name": "Diya Sharma",
+  "city": "Jaipur",
+  "email": "diya.sharma46@example.in",
+  "phone": "+91 8214206031",
+  "pan": "QLRHN5934S",
+  "aadhaar": "3095 4345 7000"
+ },
+ {
+  "customer_id": "C-10034",
+  "name": "Tanvi Pillai",
+  "city": "Chennai",
+  "email": "tanvi.pillai22@example.in",
+  "phone": "+91 6147246775",
+  "pan": "BRAMF4893F",
+  "aadhaar": "2478 2718 1202"
+ },
+ {
+  "customer_id": "C-10035",
+  "name": "Rahul Rao",
+  "city": "Ahmedabad",
+  "email": "rahul.rao11@example.in",
+  "phone": "+91 9288325439",
+  "pan": "HDIHU1635D",
+  "aadhaar": "4748 5313 1860"
+ },
+ {
+  "customer_id": "C-10036",
+  "name": "Nikhil Shetty",
+  "city": "Ahmedabad",
+  "email": "nikhil.shetty61@example.in",
+  "phone": "+91 6128472165",
+  "pan": "NXHSJ4472M",
+  "aadhaar": "7100 2274 3810"
+ },
+ {
+  "customer_id": "C-10037",
+  "name": "Rohan Joshi",
+  "city": "Chennai",
+  "email": "rohan.joshi69@example.in",
+  "phone": "+91 6911504608",
+  "pan": "WMDHG4328D",
+  "aadhaar": "2277 1564 2433"
+ },
+ {
+  "customer_id": "C-10038",
+  "name": "Aditya Das",
+  "city": "Bengaluru",
+  "email": "aditya.das56@example.in",
+  "phone": "+91 6662163695",
+  "pan": "GJYYB1071L",
+  "aadhaar": "6020 2567 9052"
+ },
+ {
+  "customer_id": "C-10039",
+  "name": "Kabir Das",
+  "city": "Hyderabad",
+  "email": "kabir.das55@example.in",
+  "phone": "+91 7507275799",
+  "pan": "UHOER1555L",
+  "aadhaar": "6764 6352 9548"
+ },
+ {
+  "customer_id": "C-10040",
+  "name": "Kabir Singh",
+  "city": "Pune",
+  "email": "kabir.singh22@example.in",
+  "phone": "+91 6309843560",
+  "pan": "MEEZJ5872N",
+  "aadhaar": "4243 4214 2790"
+ },
+ {
+  "customer_id": "C-10041",
+  "name": "Varun Nair",
+  "city": "Hyderabad",
+  "email": "varun.nair55@example.in",
+  "phone": "+91 9588761347",
+  "pan": "ATNQV3999U",
+  "aadhaar": "4687 1174 7368"
+ },
+ {
+  "customer_id": "C-10042",
+  "name": "Nikhil Iyer",
+  "city": "Hyderabad",
+  "email": "nikhil.iyer36@example.in",
+  "phone": "+91 9529157617",
+  "pan": "BACNN6769S",
+  "aadhaar": "4172 2790 4677"
+ },
+ {
+  "customer_id": "C-10043",
+  "name": "Pooja Joshi",
+  "city": "Chennai",
+  "email": "pooja.joshi35@example.in",
+  "phone": "+91 9838145425",
+  "pan": "INVFP1044Z",
+  "aadhaar": "7912 5607 6865"
+ },
+ {
+  "customer_id": "C-10044",
+  "name": "Isha Nair",
+  "city": "Ahmedabad",
+  "email": "isha.nair45@example.in",
+  "phone": "+91 7323919098",
+  "pan": "MZRFT2481V",
+  "aadhaar": "9386 9986 5866"
+ },
+ {
+  "customer_id": "C-10045",
+  "name": "Meera Kulkarni",
+  "city": "Ahmedabad",
+  "email": "meera.kulkarni90@example.in",
+  "phone": "+91 9814361021",
+  "pan": "JOLNN2235F",
+  "aadhaar": "7218 6904 1467"
+ },
+ {
+  "customer_id": "C-10046",
+  "name": "Pooja Banerjee",
+  "city": "Kolkata",
+  "email": "pooja.banerjee65@example.in",
+  "phone": "+91 8643768610",
+  "pan": "LGUPZ2932K",
+  "aadhaar": "3575 6195 5902"
+ },
+ {
+  "customer_id": "C-10047",
+  "name": "Kabir Iyer",
+  "city": "Ahmedabad",
+  "email": "kabir.iyer81@example.in",
+  "phone": "+91 7208836223",
+  "pan": "VFBNY2648U",
+  "aadhaar": "2109 7043 3272"
+ },
+ {
+  "customer_id": "C-10048",
+  "name": "Neha Sharma",
+  "city": "Mumbai",
+  "email": "neha.sharma88@example.in",
+  "phone": "+91 6194638842",
+  "pan": "GDEPA5512X",
+  "aadhaar": "6661 4969 8385"
+ },
+ {
+  "customer_id": "C-10049",
+  "name": "Pooja Iyer",
+  "city": "Kolkata",
+  "email": "pooja.iyer48@example.in",
+  "phone": "+91 9604446096",
+  "pan": "VFEZD6951U",
+  "aadhaar": "3343 7847 8814"
+ },
+ {
+  "customer_id": "C-10050",
+  "name": "Meera Iyer",
+  "city": "Hyderabad",
+  "email": "meera.iyer19@example.in",
+  "phone": "+91 7394042783",
+  "pan": "ZZRVY9191L",
+  "aadhaar": "6379 2393 9847"
+ },
+ {
+  "customer_id": "C-10051",
+  "name": "Aditya Chopra",
+  "city": "Hyderabad",
+  "email": "aditya.chopra67@example.in",
+  "phone": "+91 8611730563",
+  "pan": "QSGGG4150C",
+  "aadhaar": "3480 5748 6944"
+ },
+ {
+  "customer_id": "C-10052",
+  "name": "Diya Gupta",
+  "city": "Jaipur",
+  "email": "diya.gupta63@example.in",
+  "phone": "+91 7380887549",
+  "pan": "YINDO3144I",
+  "aadhaar": "8911 1620 6551"
+ },
+ {
+  "customer_id": "C-10053",
+  "name": "Diya Singh",
+  "city": "Kochi",
+  "email": "diya.singh91@example.in",
+  "phone": "+91 9159880236",
+  "pan": "DEKYA4259V",
+  "aadhaar": "8129 5895 8229"
+ },
+ {
+  "customer_id": "C-10054",
+  "name": "Aarav Patel",
+  "city": "Ahmedabad",
+  "email": "aarav.patel44@example.in",
+  "phone": "+91 8983754835",
+  "pan": "HPDUL3339K",
+  "aadhaar": "3815 1929 3953"
+ },
+ {
+  "customer_id": "C-10055",
+  "name": "Sneha Reddy",
+  "city": "Hyderabad",
+  "email": "sneha.reddy97@example.in",
+  "phone": "+91 7491142620",
+  "pan": "NIHHD7392J",
+  "aadhaar": "5404 3657 1941"
+ },
+ {
+  "customer_id": "C-10056",
+  "name": "Vikram Nair",
+  "city": "Kochi",
+  "email": "vikram.nair99@example.in",
+  "phone": "+91 7864094322",
+  "pan": "FGTCC9117Y",
+  "aadhaar": "4243 3872 4375"
+ },
+ {
+  "customer_id": "C-10057",
+  "name": "Imran Mehta",
+  "city": "Kochi",
+  "email": "imran.mehta10@example.in",
+  "phone": "+91 6483023280",
+  "pan": "WHKYW7248S",
+  "aadhaar": "8154 2002 5776"
+ },
+ {
+  "customer_id": "C-10058",
+  "name": "Imran Menon",
+  "city": "Ahmedabad",
+  "email": "imran.menon14@example.in",
+  "phone": "+91 8200831097",
+  "pan": "WFBID8616P",
+  "aadhaar": "6799 9204 5581"
+ },
+ {
+  "customer_id": "C-10059",
+  "name": "Rahul Iyer",
+  "city": "Kolkata",
+  "email": "rahul.iyer44@example.in",
+  "phone": "+91 9358102928",
+  "pan": "KWNSZ6253M",
+  "aadhaar": "8943 1877 6322"
+ },
+ {
+  "customer_id": "C-10060",
+  "name": "Diya Iyer",
+  "city": "Jaipur",
+  "email": "diya.iyer35@example.in",
+  "phone": "+91 8774577592",
+  "pan": "RZBTD5105D",
+  "aadhaar": "6262 1223 8105"
+ },
+ {
+  "customer_id": "C-10061",
+  "name": "Arjun Menon",
+  "city": "Pune",
+  "email": "arjun.menon95@example.in",
+  "phone": "+91 8587630578",
+  "pan": "TWSHU7334G",
+  "aadhaar": "6493 7009 8551"
+ },
+ {
+  "customer_id": "C-10062",
+  "name": "Meera Shetty",
+  "city": "Pune",
+  "email": "meera.shetty78@example.in",
+  "phone": "+91 8572431504",
+  "pan": "VBQMO6801X",
+  "aadhaar": "8249 2789 9534"
+ },
+ {
+  "customer_id": "C-10063",
+  "name": "Neha Singh",
+  "city": "Jaipur",
+  "email": "neha.singh78@example.in",
+  "phone": "+91 6507551937",
+  "pan": "OWOJX6777J",
+  "aadhaar": "4891 7400 9619"
+ },
+ {
+  "customer_id": "C-10064",
+  "name": "Diya Singh",
+  "city": "Jaipur",
+  "email": "diya.singh64@example.in",
+  "phone": "+91 8676003402",
+  "pan": "YJRTN9477Q",
+  "aadhaar": "7956 8046 7381"
+ },
+ {
+  "customer_id": "C-10065",
+  "name": "Tanvi Patel",
+  "city": "Bengaluru",
+  "email": "tanvi.patel47@example.in",
+  "phone": "+91 8493695718",
+  "pan": "CJQFD5831W",
+  "aadhaar": "4812 9337 7895"
+ },
+ {
+  "customer_id": "C-10066",
+  "name": "Aarav Sharma",
+  "city": "Hyderabad",
+  "email": "aarav.sharma91@example.in",
+  "phone": "+91 6426907814",
+  "pan": "MDSAV1483G",
+  "aadhaar": "3435 9156 5358"
+ },
+ {
+  "customer_id": "C-10067",
+  "name": "Vikram Menon",
+  "city": "Kolkata",
+  "email": "vikram.menon36@example.in",
+  "phone": "+91 7135315796",
+  "pan": "IUDSC6716G",
+  "aadhaar": "5685 7318 1320"
+ },
+ {
+  "customer_id": "C-10068",
+  "name": "Ananya Kulkarni",
+  "city": "Kochi",
+  "email": "ananya.kulkarni50@example.in",
+  "phone": "+91 8532928484",
+  "pan": "UCDNL5013M",
+  "aadhaar": "3566 8651 5646"
+ },
+ {
+  "customer_id": "C-10069",
+  "name": "Imran Gupta",
+  "city": "Chennai",
+  "email": "imran.gupta58@example.in",
+  "phone": "+91 7858569788",
+  "pan": "ITOSL9759H",
+  "aadhaar": "5310 9359 4482"
+ },
+ {
+  "customer_id": "C-10070",
+  "name": "Varun Das",
+  "city": "Pune",
+  "email": "varun.das29@example.in",
+  "phone": "+91 8235433820",
+  "pan": "WMJLM8609Y",
+  "aadhaar": "7144 3165 5530"
+ },
+ {
+  "customer_id": "C-10071",
+  "name": "Neha Gupta",
+  "city": "Hyderabad",
+  "email": "neha.gupta20@example.in",
+  "phone": "+91 9892768822",
+  "pan": "BRJUU3943S",
+  "aadhaar": "8876 4729 9157"
+ },
+ {
+  "customer_id": "C-10072",
+  "name": "Varun Banerjee",
+  "city": "Jaipur",
+  "email": "varun.banerjee29@example.in",
+  "phone": "+91 8666210494",
+  "pan": "CLNOK9242X",
+  "aadhaar": "7639 8418 9333"
+ },
+ {
+  "customer_id": "C-10073",
+  "name": "Rohan Gupta",
+  "city": "Hyderabad",
+  "email": "rohan.gupta18@example.in",
+  "phone": "+91 7836835967",
+  "pan": "WPVPH4960A",
+  "aadhaar": "6222 8291 3180"
+ },
+ {
+  "customer_id": "C-10074",
+  "name": "Varun Das",
+  "city": "Mumbai",
+  "email": "varun.das47@example.in",
+  "phone": "+91 9321655502",
+  "pan": "BBIJG2811W",
+  "aadhaar": "4530 8340 2851"
+ },
+ {
+  "customer_id": "C-10075",
+  "name": "Nikhil Menon",
+  "city": "Pune",
+  "email": "nikhil.menon18@example.in",
+  "phone": "+91 6127158192",
+  "pan": "YMEJL4043U",
+  "aadhaar": "6304 3760 2674"
+ },
+ {
+  "customer_id": "C-10076",
+  "name": "Lakshmi Patel",
+  "city": "Bengaluru",
+  "email": "lakshmi.patel89@example.in",
+  "phone": "+91 7275705048",
+  "pan": "EOUMC1654O",
+  "aadhaar": "5927 4126 4576"
+ },
+ {
+  "customer_id": "C-10077",
+  "name": "Pooja Patel",
+  "city": "Kochi",
+  "email": "pooja.patel42@example.in",
+  "phone": "+91 9559964195",
+  "pan": "RUEMT2334Z",
+  "aadhaar": "8633 1983 6431"
+ },
+ {
+  "customer_id": "C-10078",
+  "name": "Aditya Mehta",
+  "city": "Delhi",
+  "email": "aditya.mehta34@example.in",
+  "phone": "+91 6344002020",
+  "pan": "FGRXD4625I",
+  "aadhaar": "7322 2555 4072"
+ },
+ {
+  "customer_id": "C-10079",
+  "name": "Kabir Pillai",
+  "city": "Pune",
+  "email": "kabir.pillai18@example.in",
+  "phone": "+91 8933399657",
+  "pan": "TBMHB7100B",
+  "aadhaar": "2124 4491 8531"
+ }
+]
