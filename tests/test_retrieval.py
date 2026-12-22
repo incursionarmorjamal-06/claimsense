@@ -1,0 +1,252 @@
+"""TDD-02 retrieval tests: scoped pgvector/corpus retrieval contract.
+
+Covers the acceptance cases — expired version, unpublished clause, other
+product, applicable GENERAL clause, deciding clause outside the top-k hits —
+plus typed failures, manifest binding validation and restart-stable citations.
+PostgreSQL/pgvector coverage runs when DATABASE_URL is set (see
+TestPostgresStore); the corpus store exercises identical scope semantics
+key-free.
+"""
+from __future__ import annotations
+
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from api.app.retrieval import (
+    NoApplicableClausesError,
+    RetrievalScope,
+    retrieve,
+    scope_for_policy,
+)
+from api.app.retrieval.manifest import (
+    ManifestError,
+    default_manifest,
+    load_manifest,
+    manifest_path_for,
+    write_default_manifest,
+)
+from api.app.retrieval.store import CorpusStore
+
+GENERAL_MD = """# General Conditions
+
+## GEN-1.1 Policy period
+Cover applies only to incidents within the policy period.
+
+## GEN-2.1 Required documents
+A claim cannot be decided until every required document has been received.
+"""
+
+MOTOR_MD = """# Motor Policy
+
+## MOTOR-2.1 Accidental damage
+We pay for accidental damage to the insured vehicle.
+
+## MOTOR-4.1 Exclusion: alcohol
+We do not pay while the driver is under the influence of alcohol.
+"""
+
+HOME_MD = """# Home Policy
+
+## HOME-2.1 Escape of water
+We pay for sudden escape of water damage to contents.
+"""
+
+
+def _write_corpus(root: Path) -> Path:
+    wd = root / "policy_wordings"
+    wd.mkdir(parents=True)
+    (wd / "GENERAL.md").write_text(GENERAL_MD, encoding="utf-8")
+    (wd / "MOTOR.md").write_text(MOTOR_MD, encoding="utf-8")
+    (wd / "HOME.md").write_text(HOME_MD, encoding="utf-8")
+    return wd
+
+
+def _manifest(wd: Path, **overrides) -> Path:
+    """Write a manifest; ``overrides`` maps product -> dict of field changes."""
+    manifest = default_manifest(wd)
+    for product, changes in overrides.items():
+        for e in manifest["entries"]:
+            if e["product"] == product:
+                e.update(changes)
+    path = wd / "manifest.json"
+    path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    return path
+
+
+@pytest.fixture()
+def corpus(tmp_path):
+    wd = _write_corpus(tmp_path)
+    mpath = _manifest(wd)
+    return wd, mpath, CorpusStore(wd, mpath)
+
+
+def _scope(store, product="MOTOR", as_of=date(2026, 6, 1)):
+    entry = next(e for e in store.entries if e.product == product)
+    return RetrievalScope(product=product, revision=entry.revision, as_of=as_of)
+
+
+def test_returns_hits_and_full_clause_map(corpus):
+    wd, mpath, store = corpus
+    result = retrieve(_scope(store), "accidental damage vehicle repair",
+                      k=2, store=store)
+    ids = [h.clause_id for h in result.ranked_hits]
+    assert ids[0] == "MOTOR-2.1"
+    assert len(result.ranked_hits) <= 2
+    # full map: product clauses + applicable GENERAL clauses
+    map_ids = {c.clause_id for c in result.applicable_clauses}
+    assert {"MOTOR-2.1", "MOTOR-4.1", "GEN-1.1", "GEN-2.1"} <= map_ids
+    assert not any(c.product == "HOME" for c in result.applicable_clauses)
+    for c in result.applicable_clauses:
+        assert c.policy_version
+        assert len(c.content_hash) == 64
+
+
+def test_general_clause_is_citable(corpus):
+    wd, mpath, store = corpus
+    result = retrieve(_scope(store), "required documents missing", k=5, store=store)
+    ids = {c.clause_id for c in result.applicable_clauses}
+    assert "GEN-2.1" in ids
+
+
+def test_expired_version_is_excluded(tmp_path):
+    wd = _write_corpus(tmp_path)
+    _manifest(wd, MOTOR={"effective_to": "2026-01-31"})
+    store = CorpusStore(wd, manifest_path_for(wd))
+    scope = _scope(store, as_of=date(2026, 6, 1))
+    with pytest.raises(Exception) as exc:
+        retrieve(scope, "damage", store=store)
+    assert getattr(exc.value, "code", "") == "unknown_scope"
+
+
+def test_unpublished_product_is_excluded(tmp_path):
+    wd = _write_corpus(tmp_path)
+    _manifest(wd, MOTOR={"status": "unpublished"})
+    store = CorpusStore(wd, manifest_path_for(wd))
+    scope = _scope(store)
+    with pytest.raises(Exception) as exc:
+        retrieve(scope, "damage", store=store)
+    assert getattr(exc.value, "code", "") == "unknown_scope"
+
+
+def test_other_product_clauses_never_leak(tmp_path):
+    wd = _write_corpus(tmp_path)
+    _manifest(wd, HOME={"status": "unpublished"})
+    store = CorpusStore(wd, manifest_path_for(wd))
+    # HOME unpublished -> its revision cannot resolve even when asked for
+    home = next(e for e in store.entries if e.product == "HOME")
+    with pytest.raises(Exception) as exc:
+        retrieve(RetrievalScope(product="HOME", revision=home.revision,
+                                as_of=date(2026, 6, 1)), "water", store=store)
+    assert getattr(exc.value, "code", "") == "unknown_scope"
+    # and MOTOR scope never contains HOME clauses
+    result = retrieve(_scope(store), "water damage", store=store)
+    assert all(c.product != "HOME" for c in result.applicable_clauses)
+
+
+def test_deciding_clause_outside_top_k_still_citable(corpus):
+    """A deciding clause may rank below top-k; the full map still cites it."""
+    wd, mpath, store = corpus
+    result = retrieve(_scope(store), "vehicle", k=1, store=store)
+    top_ids = {h.clause_id for h in result.ranked_hits}
+    map_ids = {c.clause_id for c in result.applicable_clauses}
+    assert len(top_ids) == 1
+    assert map_ids - top_ids  # deciding clause can live outside ranked hits
+    assert "GEN-1.1" in map_ids
+
+
+def test_unknown_product_and_revision_typed_failures(corpus):
+    wd, mpath, store = corpus
+    with pytest.raises(Exception) as exc:
+        retrieve(RetrievalScope(product="LIFE", revision="x"), "q", store=store)
+    assert getattr(exc.value, "code", "") == "unknown_scope"
+    with pytest.raises(Exception) as exc:
+        retrieve(RetrievalScope(product="MOTOR", revision="deadbeef"), "q", store=store)
+    assert getattr(exc.value, "code", "") == "unknown_scope"
+
+
+def test_scope_for_policy_binds_revision():
+    policy = {"product": "MOTOR", "policy_version": "abc123"}
+    scope = scope_for_policy(policy, as_of="2026-06-01")
+    assert scope.product == "MOTOR" and scope.revision == "abc123"
+    assert scope.as_of == date(2026, 6, 1)
+    with pytest.raises(Exception):
+        scope_for_policy({"product": "MOTOR"})
+
+
+def test_restart_reproduces_ids_and_hashes(tmp_path):
+    """Same corpus + scope after a 'restart' (fresh store) gives same citations."""
+    wd = _write_corpus(tmp_path)
+    _manifest(wd)
+    store = CorpusStore(wd)
+    scope = _scope(store)
+    first = retrieve(scope, "accidental damage", k=5, store=store)
+    second = retrieve(scope, "accidental damage", k=5, store=CorpusStore(wd))
+    snap = lambda r: [(c.clause_id, c.policy_version, c.content_hash) for c in r.applicable_clauses]
+    assert snap(first) == snap(second)
+    assert [h.clause_id for h in first.ranked_hits] == [h.clause_id for h in second.ranked_hits]
+
+
+def test_manifest_rejects_stale_revision(tmp_path):
+    wd = _write_corpus(tmp_path)
+    mpath = _manifest(wd)
+    raw = json.loads(mpath.read_text())
+    raw["entries"][1]["revision"] = "0" * 64
+    mpath.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ManifestError):
+        load_manifest(mpath, wd)
+
+
+def test_manifest_rejects_missing_binding(tmp_path):
+    wd = _write_corpus(tmp_path)
+    mpath = _manifest(wd)
+    raw = json.loads(mpath.read_text())
+    raw["entries"] = [e for e in raw["entries"] if e["product"] != "HOME"]
+    mpath.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ManifestError):
+        load_manifest(mpath, wd)
+
+
+def test_emit_manifest_roundtrip(tmp_path):
+    wd = _write_corpus(tmp_path)
+    path = write_default_manifest(wd)
+    entries = load_manifest(path, wd)
+    assert {e.product for e in entries} == {"GENERAL", "MOTOR", "HOME"}
+    assert all(e.published for e in entries)
+
+
+class TestPostgresStore:
+    """pgvector path — runs only when DATABASE_URL points at a migrated DB."""
+
+    @pytest.fixture()
+    def pg_store(self, tmp_path):
+        dsn = __import__("os").environ.get("DATABASE_URL")
+        if not dsn:
+            pytest.skip("DATABASE_URL not set")
+        psycopg = pytest.importorskip("psycopg")
+        try:
+            conn = psycopg.connect(dsn)
+            conn.close()
+        except Exception:
+            pytest.skip("PostgreSQL not reachable")
+        from api.app.retrieval.store import PostgresStore
+        wd = _write_corpus(tmp_path)
+        _manifest(wd)
+        from scripts.import_policy import import_corpus
+        import_corpus(wd, manifest_path_for(wd), dsn)
+        return PostgresStore(dsn), wd
+
+    def test_scoped_retrieval_matches_corpus(self, pg_store):
+        store, wd = pg_store
+        manifest = json.loads((wd / "manifest.json").read_text())
+        rev = next(e["revision"] for e in manifest["entries"] if e["product"] == "MOTOR")
+        scope = RetrievalScope(product="MOTOR", revision=rev, as_of=date(2026, 6, 1))
+        rows = store.scoped_clauses(scope)
+        ids = {r.clause_id for r in rows}
+        assert {"MOTOR-2.1", "MOTOR-4.1", "GEN-1.1", "GEN-2.1"} <= ids
+        result = retrieve(scope, "accidental damage", k=2, store=store)
+        assert result.ranked_hits[0].clause_id == "MOTOR-2.1"
+        assert result.ranked_hits[0].policy_version == rev
+        assert len(result.ranked_hits[0].content_hash) == 64
