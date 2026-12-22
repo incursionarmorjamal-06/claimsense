@@ -1,9 +1,10 @@
+import hashlib
 import json
 
 import pytest
 from starlette.testclient import TestClient
 
-from mcp_server.dispatch import LeasedPayout
+from mcp_server.dispatch import DeliveryState, LeasedPayout
 from mcp_server.server import (
     CREDENTIALS, ApprovalDenied, ClaimEvidence, CommitReceipt, create_server,
 )
@@ -29,6 +30,7 @@ class FakeApprovals:
 
 
 class FakePayoutService:
+    state = DeliveryState.SUCCEEDED
     payout = LeasedPayout("a1", 2, 1, 5000, "reviewed-destination")
 
     def __init__(self):
@@ -41,30 +43,34 @@ class FakePayoutService:
 
     def deliver(self, payout):
         self.delivered.append(payout)
-        return True
+        return self.state
 
 
 @pytest.fixture
 def mcp_client(tmp_path):
     (tmp_path / "claims.json").write_text(json.dumps([
         {"claim_id": "C1", "status": "open", "policy_number": "P1",
-         "customer_id": "U1", "incident_date": "2026-10-02",
+         "customer_id": "U1", "product": "MOTOR", "incident_date": "2026-10-02",
          "claimant_statement": "Contact me at person@example.test",
          "vehicle": {"age_years": 2, "registration": "private"}},
         {"claim_id": "C2", "status": "open", "policy_number": "P2", "customer_id": "U2"},
     ]))
+    version = hashlib.sha256(b"motor\nwording\0general wording").hexdigest()
     (tmp_path / "policies.json").write_text(json.dumps([
-        {"policy_number": "P1", "product": "MOTOR", "sum_insured": 50000, "customer_id": "U1"},
+        {"policy_number": "P1", "product": "MOTOR", "sum_insured": 50000, "customer_id": "U1",
+         "policy_version": version},
         {"policy_number": "P2", "product": "MOTOR", "sum_insured": 99999, "customer_id": "U2"},
     ]))
     (tmp_path / "claim_history.json").write_text(json.dumps([
         {"customer_id": "U1", "date": "2026-10-01", "status": "paid"},
         {"customer_id": "U2", "date": "2026-09-01"},
         {"customer_id": "U1", "date": "2026-10-02"},
+        {"customer_id": "U1", "date": "2025-10-02"},
+        {"customer_id": "U1", "date": "2025-10-01"},
     ]))
     root = tmp_path / "policy_wordings"
     root.mkdir()
-    (root / "MOTOR.md").write_text("motor wording")
+    (root / "MOTOR.md").write_bytes(b"motor\r\nwording")
     (root / "GENERAL.md").write_text("general wording")
     evidence = ClaimEvidence(tmp_path, frozenset({"C1"}))
     approvals, payouts = FakeApprovals(), FakePayoutService()
@@ -112,8 +118,8 @@ def test_reads_are_scoped_and_projected(mcp_client):
     assert "policy_number" not in claim and "customer_id" not in claim
     policy = call(client, "get_policy", {"claim_id": "C1"})["structuredContent"]
     assert policy["sum_insured"] == 50000 and "customer_id" not in policy
-    history = call(client, "get_claim_history", {"claim_id": "C1"})["structuredContent"]["result"]
-    assert history == [{"date": "2026-10-01"}]
+    history = call(client, "get_claim_history", {"claim_id": "C1"})["structuredContent"]
+    assert history == {"prior_claim_count": 2}
     for tool in ("get_claim", "get_policy", "get_claim_history"):
         assert error_code(call(client, tool, {"claim_id": "C2"})) == "claim_unavailable"
     assert error_code(call(client, "get_claim", {"claim_id": "C1"}, "MCP_DECIDE_TOKEN")) == "forbidden"
@@ -152,5 +158,23 @@ def test_dispatcher_uses_active_intent_and_its_amount(mcp_client):
     assert call(client, "issue_payout", {**payout, "amount": 1}, "MCP_PAYOUT_TOKEN")["isError"]
     assert payouts.delivered == []
     result = call(client, "issue_payout", payout, "MCP_PAYOUT_TOKEN")
-    assert result["structuredContent"] == {"action_id": "a1"}
+    assert result["structuredContent"] == {"action_id": "a1", "delivery_state": "SUCCEEDED"}
     assert payouts.delivered == [payouts.payout]
+
+
+@pytest.mark.parametrize("state", [DeliveryState.PENDING, DeliveryState.UNKNOWN, DeliveryState.FAILED])
+def test_payout_returns_actual_delivery_state(mcp_client, state):
+    client, _, payouts = mcp_client
+    payouts.state = state
+    result = call(client, "issue_payout", {"action_id": "a1", "lease_epoch": 2}, "MCP_PAYOUT_TOKEN")
+    assert result["structuredContent"] == {"action_id": "a1", "delivery_state": state.value}
+
+
+@pytest.mark.parametrize("binding", [{"policy_version": None}, {"customer_id": "U2"}, {"product": "HOME"}])
+def test_policy_requires_bound_version_customer_and_product(mcp_client, tmp_path, binding):
+    client, _, _ = mcp_client
+    file = tmp_path / "policies.json"
+    rows = json.loads(file.read_text())
+    rows[0].update(binding)
+    file.write_text(json.dumps(rows))
+    assert error_code(call(client, "get_policy", {"claim_id": "C1"})) == "policy_wording_unavailable"

@@ -75,9 +75,9 @@ class Dispatcher:
         payout = self.outbox.claim_due()
         if payout is None:
             return False
-        return self.deliver(payout)
+        return self.deliver(payout) is not None
 
-    def deliver(self, payout: LeasedPayout) -> bool:
+    def deliver(self, payout: LeasedPayout) -> DeliveryState | None:
         try:
             result = self.simulator.send(
                 action_id=payout.action_id,
@@ -90,7 +90,7 @@ class Dispatcher:
         if isinstance(result, Receipt):
             return self._update(payout, "IN_FLIGHT", DeliveryState.SUCCEEDED, result)
         if result is Refusal.STALE_LEASE:
-            return False
+            return None
         if result is Refusal.PERMANENT:
             return self._update(payout, "IN_FLIGHT", DeliveryState.FAILED)
         return self._retry(payout, "IN_FLIGHT")
@@ -102,12 +102,12 @@ class Dispatcher:
         except TimeoutError:
             return False
         if isinstance(result, Receipt):
-            return self._update(payout, "UNKNOWN", DeliveryState.SUCCEEDED, result)
+            return self._update(payout, "UNKNOWN", DeliveryState.SUCCEEDED, result) is not None
         if result is Lookup.ABSENT:
-            return self._retry(payout, "UNKNOWN")
+            return self._retry(payout, "UNKNOWN") is not None
         return False
 
-    def _retry(self, payout: LeasedPayout, expected_state: str) -> bool:
+    def _retry(self, payout: LeasedPayout, expected_state: str) -> DeliveryState | None:
         # Attempt counts are incremented on claim, with the first attempt numbered one.
         delays = (1, 2, 4, 8)
         if payout.attempt_count > len(delays):
@@ -120,8 +120,8 @@ class Dispatcher:
     def _update(
         self, payout: LeasedPayout, expected_state: str, state: DeliveryState,
         receipt: Receipt | None = None, *, retry_delay_seconds: int | None = None,
-    ) -> bool:
-        return self.outbox.update_delivery(
+    ) -> DeliveryState | None:
+        committed = self.outbox.update_delivery(
             action_id=payout.action_id,
             lease_epoch=payout.lease_epoch,
             expected_state=expected_state,
@@ -129,3 +129,4 @@ class Dispatcher:
             receipt=receipt,
             retry_delay_seconds=retry_delay_seconds,
         )
+        return state if committed else None

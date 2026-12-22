@@ -17,8 +17,9 @@ from pydantic import BaseModel
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from api.app.agent.rules import count_recent_claims
 from api.app.guards.guardrails import screen_claimant_text
-from mcp_server.dispatch import Dispatcher
+from mcp_server.dispatch import DeliveryState, Dispatcher
 from mcp_server.outbox import PostgresOutbox
 from mcp_server.simulator import PayoutSimulator
 
@@ -46,6 +47,7 @@ class CommitReceipt(BaseModel):
 
 class PayoutDelivery(BaseModel):
     action_id: str
+    delivery_state: DeliveryState
 
 
 class ApprovalDenied(Exception):
@@ -164,28 +166,31 @@ def create_server(
             if row["policy_number"] != claim["policy_number"]:
                 continue
             product = row["product"]
+            if row.get("customer_id") != claim["customer_id"] or product != claim.get("product"):
+                break
             if product not in {"MOTOR", "HOME", "TRAVEL"}:
                 break
             root = evidence.data_dir / "policy_wordings"
             try:
-                text = (root / f"{product}.md").read_bytes() + b"\0" + (root / "GENERAL.md").read_bytes()
-            except OSError as exc:
+                product_wording = (root / f"{product}.md").read_text(encoding="utf-8")
+                general_wording = (root / "GENERAL.md").read_text(encoding="utf-8")
+                text = (product_wording + "\0" + general_wording).encode("utf-8")
+            except (OSError, UnicodeError) as exc:
                 raise _error("policy_wording_unavailable", retryable=True) from exc
             version = hashlib.sha256(text).hexdigest()
-            if row.get("policy_version", version) != version:
+            if row.get("policy_version") != version:
                 break
             return {**_project(row, POLICY_FIELDS), "policy_version": version}
         raise _error("policy_wording_unavailable")
 
     @mcp.tool
-    def get_claim_history(claim_id: str) -> list[dict]:
-        """Return prior-claim dates for the customer tied to this authorized claim."""
+    def get_claim_history(claim_id: str) -> dict[str, int]:
+        """Return the scoped prior-claim count for the GEN-3.1 review window."""
         _require("claims:read")
         claim = evidence.claim(claim_id)
-        return [
-            {"date": row["date"]} for row in evidence.rows("claim_history.json")
-            if row["customer_id"] == claim["customer_id"] and row["date"] < claim["incident_date"]
-        ]
+        dates = (row["date"] for row in evidence.rows("claim_history.json")
+                 if row["customer_id"] == claim["customer_id"])
+        return {"prior_claim_count": count_recent_claims(claim["incident_date"], dates)}
 
     def approval_service(approval_id: str) -> ApprovalService:
         if not approval_id.strip():
@@ -241,9 +246,12 @@ def create_server(
         if outbox is None or dispatcher is None:
             raise _error("payout_service_unavailable", retryable=True)
         payout = outbox.active_payout(action_id, lease_epoch)
-        if payout is None or not dispatcher.deliver(payout):
+        if payout is None:
             raise _error("intent_unavailable")
-        return PayoutDelivery(action_id=action_id)
+        state = dispatcher.deliver(payout)
+        if state is None:
+            raise _error("intent_unavailable")
+        return PayoutDelivery(action_id=action_id, delivery_state=state)
 
     return mcp
 

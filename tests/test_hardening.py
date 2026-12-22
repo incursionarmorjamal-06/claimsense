@@ -29,8 +29,9 @@ def test_assessment_uses_read_tools_without_creating_a_checkpoint(monkeypatch, t
     touched = []
 
     async def read(self, tool, args=None):
+        assert args == {"claim_id": claim["claim_id"]}
         touched.append(tool)
-        return {"get_claim": claim, "get_policy": policy, "get_claim_history": []}[tool]
+        return {"get_claim": claim, "get_policy": policy, "get_claim_history": {"prior_claim_count": 0}}[tool]
 
     monkeypatch.setattr(graph.McpClient, "call", read)
     monkeypatch.setattr(graph.llm, "API_KEY", "")
@@ -61,7 +62,7 @@ def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
             commits.append(args)
             return {}
         return {"get_claim": claim, "get_policy": policies[claim["policy_number"]],
-                "get_claim_history": []}[name]
+                "get_claim_history": {"prior_claim_count": 0}}[name]
 
     monkeypatch.setattr(graph.McpClient, "call", tools)
     monkeypatch.setattr(graph.llm, "API_KEY", "")
