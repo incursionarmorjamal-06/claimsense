@@ -1,12 +1,16 @@
 data/
 .env
+.venv/
 __pycache__/
 *.pyc
 node_modules/
 frontend/dist/
+frontend/coverage/
 frontend/*.tsbuildinfo
 eval/reports/*.json
 !eval/reports/.gitkeep
+coverage.xml
+.coverage
 .DS_Store
 
 # Local checkpoint artifacts

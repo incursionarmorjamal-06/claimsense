@@ -35,4 +35,9 @@ C owns shared schema edits. D owns shared dependencies and packaging. E owns sha
 4. Run the golden set on identical baseline and candidate inputs, then run an unseen seed. Record citation validity, referral precision and recall, payout accuracy, p50 and p95 latency, and usage availability.
 5. Run the Python suite, frontend build and clean-clone Compose demo. Capture the revision and results at the [design checkpoint](../templates/checkpoint.md).
 
-The calibrated release covers restart on one instance and a clean Compose run. Multi-replica replay, Redis Streams, Langfuse, asynchronous judging and a full VM recovery drill remain stretch scope. The reviewer limits, document requests and SIU policy, and historical data import still require decisions recorded in the [TDD index](README.md).
+The calibrated release covers restart on one instance, a clean Compose run and
+privacy-minimized Langfuse traces with deterministic evaluation scores. The
+async LLM judge, multi-replica replay, Redis Streams and a full VM recovery
+drill remain stretch scope. The reviewer limits, document requests and SIU
+policy, and historical data import still require decisions recorded in the
+[TDD index](README.md).

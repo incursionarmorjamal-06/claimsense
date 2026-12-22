@@ -20,11 +20,6 @@ def test_graph_screens_evidence_before_checkpoint_or_assessment(monkeypatch, inv
     claim["incident_date"] = "2026-06-01"
     claim["claimant_statement"] = "For details call +91 9876543210."
     claim["vehicle"]["registration"] = "VEHICLE-CANARY"
-    history = [
-        {"customer_id": claim["customer_id"], "claim_id": f"HISTORY-CANARY-{day}", "date": day}
-        for day in ("2025-06-01", "2025-12-01", "2026-05-31")
-    ]
-
     if invalid_field == "unknown_nested_field":
         claim["vehicle"]["unknown"] = "UNSAFE-FIELD-CANARY"
     elif invalid_field == "policy_scope":
@@ -46,15 +41,18 @@ def test_graph_screens_evidence_before_checkpoint_or_assessment(monkeypatch, inv
             "get_claim_history": {"prior_claim_count": 3},
         }[tool]
 
-    assess = graph.llm.assess_offline
+    original_assess = graph.llm.assess
 
-    def capture_assessment(messages):
-        model_inputs.append(messages)
-        return assess(messages)
+    async def capture_assessment(screened_input, ranked_hits, budget=None, **kwargs):
+        model_inputs.append((screened_input, ranked_hits))
+        kwargs["provider"] = "offline"
+        return await original_assess(
+            screened_input, ranked_hits, budget=budget, **kwargs
+        )
 
     monkeypatch.setattr(graph.McpClient, "call", call)
     monkeypatch.setattr(graph.llm, "API_KEY", "")
-    monkeypatch.setattr(graph.llm, "assess_offline", capture_assessment)
+    monkeypatch.setattr(graph.llm, "assess", capture_assessment)
 
     async def run():
         workflow = graph.build_graph(checkpointer=InMemorySaver())

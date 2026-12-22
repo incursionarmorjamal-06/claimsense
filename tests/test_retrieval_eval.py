@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from api.app.retrieval import RetrievalScope, retrieve, search_clauses, scope_for_policy
+from api.app.retrieval import retrieve, scope_for_policy, search_clauses
 from api.app.retrieval.manifest import write_default_manifest
 from api.app.retrieval.store import CorpusStore
 from eval.harness import aggregate, score_case
@@ -16,10 +16,12 @@ def test_search_clauses_finds_cover_clause():
 def test_scoring_self_test_is_100_percent():
     """Scoring ground truth against itself must give perfect scores."""
     import json
-    from pathlib import Path
     data = Path(__file__).resolve().parent.parent / "data"
-    cases = [json.loads(l) for l in (data / "ground_truth.jsonl").read_text().splitlines()
-             if l.strip()][:25]
+    cases = [
+        json.loads(line)
+        for line in (data / "ground_truth.jsonl").read_text().splitlines()
+        if line.strip()
+    ][:25]
     results = [score_case(c, {
         "decision": c["decision"], "payout_amount": c["payout_amount"],
         "primary_clause": c["primary_clause"],
@@ -54,8 +56,11 @@ def test_scoped_retrieval_report(tmp_path, capsys):
     out, store = _frozen_corpus(tmp_path)
     claims = json.loads((out / "claims.json").read_text())
     policies = {p["policy_number"]: p for p in json.loads((out / "policies.json").read_text())}
-    truth = {json.loads(l)["claim_id"]: json.loads(l)
-             for l in (out / "ground_truth.jsonl").read_text().splitlines() if l.strip()}
+    truth = {
+        json.loads(line)["claim_id"]: json.loads(line)
+        for line in (out / "ground_truth.jsonl").read_text().splitlines()
+        if line.strip()
+    }
 
     cand_recall = cand_valid = bm25_recall = 0
     n = 0

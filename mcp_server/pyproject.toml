@@ -1,0 +1,16 @@
+[project]
+name = "claimsense-mcp"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.30,<1",
+    "pydantic>=2.7,<3",
+    "mcp>=1.10,<2",
+    "fastmcp>=2.3,<3",
+    "psycopg[binary]>=3.2,<4",
+    "redis>=7,<8",
+]
+
+[tool.uv]
+package = false

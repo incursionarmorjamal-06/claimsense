@@ -1,11 +1,13 @@
 import asyncio
 import json
 import os
-
-import pytest
 from pathlib import Path
 
+import pytest
+from starlette.requests import Request
+
 from api.app.agent import graph
+from api.app.auth import AuthReviewer
 from api.app.routes import triage
 from eval.harness import aggregate, score_case
 
@@ -33,8 +35,11 @@ def test_assessment_uses_read_tools_without_creating_a_checkpoint(monkeypatch, t
         assert args == {"claim_id": claim["claim_id"]}
         touched.append(tool)
         return {
-            "get_claim": {key: value for key, value in claim.items()
-                          if key not in {"policy_number", "customer_id"}},
+            "get_claim": {
+                **{key: value for key, value in claim.items()
+                   if key not in {"policy_number", "customer_id"}},
+                "claim_version": "a" * 64,
+            },
             "get_policy": {key: value for key, value in policy.items()
                            if key != "customer_id"},
             "get_claim_history": {"prior_claim_count": 0},
@@ -43,8 +48,23 @@ def test_assessment_uses_read_tools_without_creating_a_checkpoint(monkeypatch, t
     monkeypatch.setattr(graph.McpClient, "call", read)
     monkeypatch.setattr(graph.llm, "API_KEY", "")
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    result = asyncio.run(triage.triage_run(claim["claim_id"]))
+    monkeypatch.setenv("CLAIMSENSE_PROFILE", "evaluation")
+
+    async def current_reviewer(_request):
+        return AuthReviewer(
+            "handler", "Aster", "reviewer", True, frozenset({claim["claim_id"]}),
+            frozenset({"record_decision"}), 500000,
+        )
+
+    async def contract_version(_claim_id, _fingerprint):
+        return 1
+
+    monkeypatch.setattr(triage, "get_current_reviewer", current_reviewer)
+    monkeypatch.setattr(triage, "_claim_contract_version", contract_version)
+    request = Request({"type": "http", "headers": []})
+    result = asyncio.run(triage.triage_run(claim["claim_id"], request))
     assert result.status == "assessed"
+    assert result.claim_version == 1
     assert touched == ["get_claim", "get_policy", "get_claim_history"]
     assert not list(tmp_path.iterdir())
 
@@ -110,18 +130,22 @@ def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
                 "events": expected_events,
             }
             endpoint = f"/approvals/{thread}"
-            payload = {"reviewer": "handler", "approve": True,
-                       "claim_version": reviewed["claim_version"],
-                       "proposal_version": reviewed["proposal_version"]}
+            payload = {
+                "reviewer_id": "handler",
+                "choice": "approve",
+                "expected_claim_version": reviewed["claim_version"],
+                "expected_proposal_version": reviewed["proposal_version"],
+            }
             edited = await client.post(endpoint, headers=headers, json={
-                **payload, "payout_override": 1, "note": "Corrected amount"})
+                **payload, "choice": "edit", "payout_override": 1,
+                "note": "Corrected amount"})
             revised = approval(edited.text)
             assert revised["payload"]["payout_amount"] == 1
             assert not commits
             stale = await client.post(endpoint, headers=headers, json=payload)
             assert stale.status_code == 409
             accepted = await client.post(endpoint, headers=headers, json={
-                **payload, "proposal_version": revised["proposal_version"]})
+                **payload, "expected_proposal_version": revised["proposal_version"]})
             assert '"status": "recorded"' in accepted.text
             assert len(commits) == 1 and commits[0]["payout_amount"] == 1
 

@@ -1,90 +1,158 @@
-# ClaimSense — Insurance Claims Triage Copilot
+# ClaimSense
 
-Full-stack agentic copilot that triages Aster General Insurance claims: coverage
-decision with clause citations, deterministic payout calculation, fraud referral,
-missing-document detection, and a human approval gate before anything is written.
+ClaimSense is a full-stack insurance claims triage copilot for Aster General
+Insurance. It screens evidence, applies deterministic coverage and fraud rules,
+retrieves policy clauses, calculates payouts, streams progress, and requires a
+human approval before consequential actions are recorded.
+
+## Product flow
+
+1. Open the claims queue and select a claim.
+2. Start triage and follow live status, evidence, guard and decision events.
+3. Review the decision, cited clauses, rationale, payout breakdown and guard
+   findings.
+4. Approve, edit with a required note, or reject the proposal.
+5. Inspect the recorded outcome and delivery state.
+
+The default mode is deterministic and key-free. An optional OpenAI-compatible
+model is used only for bounded structured assessment; fraud rules, settlement
+math and final validation remain deterministic.
+
+## Current capabilities
+
+- FastAPI REST/SSE backend and React 19/Vite frontend
+- LangGraph workflow with PostgreSQL checkpoints
+- Scoped FastMCP tools and five distinct bearer credentials
+- PII screening and prompt-injection flagging
+- BM25 policy-clause retrieval and citation validation
+- Deterministic MOTOR, HOME and TRAVEL settlement calculations
+- Approval gate for covered and not-covered decisions
+- Transactional outcome, audit and outbox persistence
+- Idempotent action keys and a separate payout dispatcher
+- SSE replay and snapshot fallback after API restart
+- Generated, configurable synthetic data and golden-set evaluation
+- Self-hosted Langfuse traces and deterministic evaluation scores, with an
+  explicit privacy allowlist
+
+PostgreSQL with pgvector is the database target. The current runtime also uses
+file-backed generated data and BM25 retrieval; pgvector and the planned
+multi-replica/Redis/async-judge capabilities are not required to run this demo.
 
 ## Quick start
 
-```bash
-cd claimsense
-python3 scripts/generate_claims_data.py --seed 42 --claims 60 --out data
-cp .env.example .env   # fill OPENAI_API_KEY if you want live LLM rationale
-```
-
-### Docker (recommended)
+Requirements: Docker with Compose v2.
 
 ```bash
-docker compose up --build
-# frontend: http://localhost:5173   api: http://localhost:8000
+cp .env.example .env
 ```
 
-### Local dev
-
-Run from the repository root. Set `DATABASE_URL` in both backend terminals to the same PostgreSQL database with pgvector installed. The API creates the runtime tables and initializes LangGraph persistence on startup. Use a separate database for tests.
+Set `POSTGRES_PASSWORD`, five distinct `MCP_*_TOKEN` values and the
+`LANGFUSE_*` secrets in `.env` as described in [SETUP.md](SETUP.md). Leave
+`OPENAI_API_KEY` empty for offline mode.
 
 ```bash
-# Install backend dependencies in a virtual environment
-python3 -m pip install -r api/requirements.txt -r mcp_server/requirements.txt
-
-# Terminal 1
-export DATABASE_URL=postgresql://claimsense:claimsense-local@localhost:5432/claimsense
-python3 -m uvicorn mcp_server.server:app --port 8001
-
-# Terminal 2
-export DATABASE_URL=postgresql://claimsense:claimsense-local@localhost:5432/claimsense
-python3 -m uvicorn api.main:app --port 8000
-
-# Terminal 3
-cd frontend && npm install && npm run dev
+docker compose config --quiet
+docker compose --profile observability config --quiet
+docker compose --profile observability up --build -d
 ```
 
-## Test
+- Frontend: http://localhost:5173
+- API: http://localhost:8000
+- Langfuse: http://localhost:3000
+- API docs: http://localhost:8000/docs
+- Health: http://localhost:8000/health
+- Metrics: http://localhost:8000/metrics
 
-Set `TEST_DATABASE_URL` to a PostgreSQL database with pgvector installed that permits creating and dropping isolated test schemas to run the persistence integration tests.
+Langfuse runs as a self-hosted multi-container stack, not a single container.
+It is enabled in the observability profile with its own PostgreSQL, ClickHouse,
+Redis and MinIO storage. See [SETUP.md](SETUP.md) for resource requirements,
+secret setup, privacy boundaries, local development, tests and troubleshooting.
+Stop all services and remove local data with
+`docker compose --profile observability down --volumes`.
+
+## Safety and approval model
+
+App-owned JWT login is backed by the durable `reviewers` registry.
+The API rechecks the reviewer, enabled state, claim scope, action scope,
+payout limit, claim version and proposal version at approval.
+`SIMULATED_AUTH_ENABLED=true` is available only for local test fixtures;
+production Compose requires `JWT_SECRET`, `AUTH_BOOTSTRAP_PASSWORD` and
+`SIMULATED_AUTH_ENABLED=false`.
+Every write is separate from the model and is authorized only by the MCP
+service using scoped credentials.
+
+Synthetic fixtures exclude `customers.json` and `ground_truth.jsonl` from
+runtime containers. Claimant statements are screened for PII and instruction-like
+text before entering workflow state, prompts or streamed results.
+
+## Evaluation evidence
+
+The repository contains a 22-case offline baseline in
+`eval/reports/baseline_offline.json`. The baseline reports 100% for the recorded
+offline decision, payout, primary-clause, missing-document and fraud measures.
+It is baseline evidence, not a claim of unseen-seed performance.
+
+For a host-run harness, load the local `.env` so the SDK can publish scores to
+the configured Langfuse project:
 
 ```bash
-cd claimsense
-python3 eval/build_golden_set.py
-pytest tests -q
-python3 eval/harness.py --base-url http://localhost:8000 --out eval/reports/baseline.json
+set -a
+. ./.env
+set +a
+uv run --locked python eval/build_golden_set.py
+uv run --locked pytest tests -q
+uv run --locked python eval/harness.py --base-url http://localhost:8000 \
+  --out eval/reports/baseline.json
 ```
 
-## Demo script
+When `LANGFUSE_ENABLED=true`, the harness also sends per-run boolean scores to
+the corresponding opaque Langfuse trace ID. The local JSON report remains the
+evaluation source of record.
 
-1. Open http://localhost:5173, pick a claim, click **Start triage**.
-2. Watch the SSE stream: load → screen → fraud → retrieve → assess → validate.
-3. For COVERED/NOT_COVERED an approval card appears — approve, edit-with-note, or reject.
-4. `data/outbox/*.jsonl` shows the audit trail; duplicate idempotency keys write once.
+## Development checks
 
-## Layout
+Python 3.12 dependencies and quality tools are managed from the repository root
+with uv; the React app uses npm and its committed lockfile.
 
-- `scripts/generate_claims_data.py` — given data generator
-- `mcp_server/` — claims-mcp (read/write tools, scoped bearer tokens, idempotent outbox)
-- `api/app/contracts.py` — frozen shared contracts
-- `api/app/agent/` — LangGraph triage graph + deterministic rules
-- `api/app/retrieval/` — clause splitter + BM25 `search_clauses`
-- `api/app/guards/` — PII redaction, injection flagging, output validation, budgets
-- `api/app/routes/` — REST + SSE endpoints
-- `frontend/` — React 19 + TS + Vite client
-- `eval/` — golden set builder + scoring harness
-- [Architecture](docs/architecture.md) — PostgreSQL and pgvector target design, workflow, and checkout baseline
-- `docs/` — framing, decisions, eval report, and red-team notes
+```bash
+uv sync --locked --all-packages
+uv run --locked ruff check
+uv run --locked mypy
+uv run --locked pytest tests -q --cov --cov-report=term-missing
 
-## Configuration
+cd frontend
+npm ci
+npm run typecheck
+npm run build
+npm run test:coverage
+```
 
-See `.env.example`. `DATA_DIR` makes the whole stack regenerable with any seed —
-the trainer can run `generate_claims_data.py --seed <secret>` and point us at it.
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL+pgvector database to include
+the database integration tests. CI publishes backend XML and frontend LCOV
+coverage reports; coverage is reported without a minimum threshold.
 
-## Design note
+## Repository map
 
-The agent graph follows the brief's Figure 2: deterministic code for fraud
-indicators, settlement math and output validation; one structured-output LLM
-call in `assess` for judgement (exclusions in free text, citations, rationale),
-with deterministic reconciliation of pure rules afterwards. Claimant statements
-are untrusted: PII is redacted and instruction-like text flagged before the
-model sees them. Without `OPENAI_API_KEY` a deterministic offline assess keeps
-the stack runnable; live mode is server-config only.
+| Path | Purpose |
+| --- | --- |
+| `frontend/src/` | Claims queue, triage stream, result view and approval UI |
+| `api/app/` | Contracts, LangGraph workflow, guards, retrieval and API routes |
+| `mcp_server/` | FastMCP tools, scopes, outbox and payout dispatcher |
+| `db/` | Versioned PostgreSQL migrations |
+| `scripts/` | Synthetic claim generation and policy import |
+| `eval/` | Golden-set builder and HTTP evaluation harness |
+| `tests/` | Backend, MCP, safety, persistence and Compose smoke tests |
+| `docs/architecture.md` | Canonical architecture and current target |
+| `docs/capstone/` | Approved brief, calibration and technical designs |
+
+Other useful references:
+
+- [SETUP.md](SETUP.md) — complete setup and operations guide
+- [docs/architecture.md](docs/architecture.md) — system design and runtime boundaries
+- [docs/ops.md](docs/ops.md) — Compose operations and rollback
+- [docs/eval_report.md](docs/eval_report.md) — evaluation protocol
+- [docs/redteam.md](docs/redteam.md) — red-team findings
+- [mcp_server/README.md](mcp_server/README.md) — MCP service and dispatcher
 
 ## License
 

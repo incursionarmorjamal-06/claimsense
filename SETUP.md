@@ -1,0 +1,292 @@
+# ClaimSense Setup
+
+This guide covers Docker, local development, configuration, tests and common
+setup failures. Run commands from the `claimsense/` repository directory.
+
+## 1. Prerequisites
+
+### Docker setup
+
+- Docker Engine or Docker Desktop
+- Docker Compose v2 (`docker compose version`)
+- An optional OpenAI-compatible API key
+
+Docker is the supported clean-clone setup.
+
+### Local development
+
+- Python 3.12
+- uv (version pinned by `.python-version`)
+- Node.js 22 and npm
+- PostgreSQL 16 with pgvector
+- Docker or a separate PostgreSQL instance for integration tests
+
+## 2. Configure environment
+
+```bash
+cp .env.example .env
+```
+
+Generate one distinct random value for each credential:
+
+```bash
+openssl rand -hex 32
+```
+
+Set these required Compose values:
+
+| Variable | Purpose |
+| --- | --- |
+| `POSTGRES_PASSWORD` | PostgreSQL superuser password for the Compose database |
+| `MCP_READ_TOKEN` | `list_open_claims`, `get_claim`, `get_policy`, `get_claim_history` |
+| `MCP_DECIDE_TOKEN` | Approved `record_decision` and `issue_payout` actions |
+| `MCP_DOCUMENT_TOKEN` | Document-request tool |
+| `MCP_SIU_TOKEN` | SIU-referral tool |
+| `MCP_PAYOUT_TOKEN` | Payout dispatcher tool |
+
+The read token should use `MCP_READ_CLAIM_IDS` as a comma-separated allowlist.
+The default allowlist contains `CLM-20260001`.
+
+The Langfuse profile is included in the demo stack. Fill every `LANGFUSE_*`
+secret in `.env` with a distinct value and use 64 hexadecimal characters for
+`LANGFUSE_ENCRYPTION_KEY`. The initial project keys must keep the `pk-lf-` and
+`sk-lf-` prefixes. Langfuse initializes its local operator and project from
+these settings; keep the operator password private. ClaimSense and Langfuse use
+separate PostgreSQL instances and named volumes.
+
+Optional values:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | empty | Enables live structured assessment |
+| `LLM_MODEL` | `gpt-4o-mini` | Live model name |
+| `LLM_BASE_URL` | provider default | OpenAI-compatible provider base URL |
+| `MAX_COST_USD_PER_CLAIM` | `0.02` | Per-run model cost budget |
+| `DATA_SEED` | `42` | Synthetic fixture seed |
+| `DATA_CLAIMS` | `60` | Synthetic fixture count |
+| `API_PUBLISHED_PORT` | `8000` | Host API port |
+| `FRONTEND_PUBLISHED_PORT` | `5173` | Host frontend port |
+
+Never commit `.env`. It is excluded by `.gitignore`.
+
+## 3. Start with Docker
+
+```bash
+docker compose config --quiet
+docker compose --profile observability config --quiet
+docker compose --profile observability up --build -d
+docker compose ps
+```
+
+Then open http://localhost:5173 for ClaimSense and http://localhost:3000 for
+Langfuse. The profile runs Langfuse web, worker, PostgreSQL, ClickHouse, Redis
+and MinIO services. It is not a single container; Langfuse recommends at least
+4 CPU cores and 16 GiB RAM for its Docker Compose deployment. Its services use
+a private network, with the UI and MinIO endpoints published on loopback.
+
+ClaimSense exports only allowlisted run metadata and deterministic evaluation
+scores. It does not export claimant text, claim/person identifiers, policy
+text, prompts, model output or graph state. Set `LANGFUSE_ENABLED=false` to
+disable exporting; Langfuse outages do not block triage. SDK delivery failures
+are logged; local instrumentation/configuration errors are counted in
+`/metrics`.
+
+Useful health checks:
+
+```bash
+curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:8000/metrics
+curl -fsS http://localhost:5173/api/claims
+curl -fsS http://localhost:3000/api/public/health
+```
+
+The bootstrap service applies migrations, generates fixtures, imports the
+policy data and creates the runtime evidence volume. API and MCP services wait
+for it to finish successfully.
+
+PostgreSQL, runtime evidence and the payout simulator use named volumes. Seed
+changes do not replace an imported volume. For a disposable reset:
+
+```bash
+docker compose --profile observability down --volumes
+docker compose --profile observability up --build -d
+```
+
+This deletes local ClaimSense and Langfuse databases, traces and runtime data.
+Langfuse's initial account/project settings are applied only when its data
+volume is first initialized; changing them later does not reset existing users,
+keys or trace data.
+
+## 4. Run locally
+
+Sync the API, MCP and development tools from the committed uv lock. Install
+frontend dependencies from its npm lockfile.
+
+```bash
+uv sync --locked --all-packages
+cd frontend && npm ci && cd ..
+```
+
+Start and configure PostgreSQL 16 with pgvector, then set a database URL:
+
+```bash
+export DATABASE_URL=postgresql://claimsense:claimsense-local@localhost:5432/claimsense
+export DATA_DIR=./data
+export MCP_READ_CLAIM_IDS=CLM-20260001
+export MCP_READ_TOKEN=local-read-token
+export MCP_DECIDE_TOKEN=local-decide-token
+export MCP_DOCUMENT_TOKEN=local-document-token
+export MCP_SIU_TOKEN=local-siu-token
+export MCP_PAYOUT_TOKEN=local-payout-token
+```
+
+Generate fixtures and migrate the database:
+
+```bash
+uv run --locked python scripts/generate_claims_data.py --seed 42 --claims 60 --out data
+uv run --locked python scripts/import_policy.py --data-dir data --emit-manifest
+uv run --locked python scripts/import_policy.py --data-dir data
+uv run --locked python -m db.migrate
+uv run --locked python -c 'from api.app.persistence.datasets import import_dataset; import os; print(import_dataset(os.environ["DATA_DIR"], os.environ["DATABASE_URL"]))'
+```
+
+Run each service in a separate terminal:
+
+```bash
+# Terminal 1
+uv run --locked python -m uvicorn mcp_server.server:app --host 127.0.0.1 --port 8001 --lifespan on
+
+# Terminal 2
+uv run --locked python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+
+# Terminal 3
+cd frontend
+npm ci
+npm run dev
+```
+
+The frontend development server runs at http://localhost:5173 and expects the
+API through the Nginx proxy only in the Docker frontend. For direct local Vite
+development, configure or adjust the frontend API base and proxy as needed.
+
+## 5. Generate and evaluate data
+
+Generate a new seed:
+
+```bash
+uv run --locked python scripts/generate_claims_data.py --seed 7 --claims 80 --out data-seed7
+```
+
+Build the golden set and run the HTTP harness:
+
+```bash
+set -a
+. ./.env
+set +a
+uv run --locked python eval/build_golden_set.py
+uv run --locked python eval/harness.py --base-url http://localhost:8000 \
+  --out eval/reports/baseline.json
+```
+
+Never expose `customers.json` or `ground_truth.jsonl` to runtime API, MCP or
+model environments.
+
+## 6. Run tests
+
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL database that permits
+creating and dropping isolated test schemas:
+
+```bash
+export TEST_DATABASE_URL=postgresql://claimsense:claimsense-test@localhost:5432/claimsense
+uv run --locked ruff check
+uv run --locked mypy
+uv run --locked pytest tests -q --cov --cov-report=term-missing --cov-report=xml:coverage.xml
+```
+
+Run focused suites:
+
+```bash
+uv run --locked pytest tests/test_mcp_tools.py tests/test_dispatch.py tests/test_dispatch_postgres.py -q
+cd frontend
+npm ci
+npm run typecheck
+npm run build
+npm test
+npm run test:coverage
+```
+
+Run the Compose smoke test only on a Docker-enabled CI runner:
+
+```bash
+export CLAIMSENSE_COMPOSE_SMOKE=1
+uv run --locked pytest tests/test_ops_compose.py -q
+```
+
+The smoke test checks Compose configuration with the observability profile but
+does not start Langfuse, avoiding its full memory footprint in ordinary CI.
+
+## 7. Run the payout dispatcher
+
+The dispatcher is intentionally separate from API and MCP processes:
+
+```bash
+docker compose --profile dispatch run --rm dispatcher
+```
+
+It claims due payout intents, calls the MCP payout tool and reconciles unknown
+delivery results. Keep it stopped while investigating delivery anomalies.
+`SUCCEEDED` is the only state that confirms delivery.
+
+## 8. Troubleshooting
+
+### Compose reports missing environment variables
+
+Ensure `.env` exists and contains a value for `POSTGRES_PASSWORD` and all five
+MCP tokens. Confirm that token values are non-empty and distinct.
+
+### API or MCP exits during startup
+
+Inspect migration and bootstrap logs:
+
+```bash
+docker compose logs bootstrap
+docker compose logs claims-mcp
+docker compose logs api
+```
+
+Do not bypass bootstrap: it owns schema migration and runtime evidence
+publication.
+
+### Frontend cannot reach the API
+
+Confirm the API and frontend health checks:
+
+```bash
+docker compose ps
+curl -fsS http://localhost:8000/health
+curl -fsS http://localhost:5173/api/claims
+```
+
+The Nginx proxy is `/api/` to the private API service.
+
+### Live assessment is not used
+
+Leave `OPENAI_API_KEY` empty for deterministic offline mode. Set a key and model
+only in the API environment; do not expose it to the frontend or MCP container.
+
+### Database migration drift
+
+Migration files are checksummed. Do not edit an already-applied SQL migration;
+add a new numbered migration instead.
+
+## 9. Dependency updates
+
+```bash
+uv lock
+uv sync --locked --all-packages
+```
+
+Edit the API or MCP dependencies in its `pyproject.toml`; add shared test and
+quality tools to the root `dev` dependency group. Commit `uv.lock` with those
+changes. Update frontend dependencies with npm and commit
+`frontend/package-lock.json`.

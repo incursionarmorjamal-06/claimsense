@@ -15,6 +15,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+from api.app.observability import emit_evaluation_scores, flush_traces
 from api.app.retrieval.clauses import load_clauses
 
 GOLDEN = Path(__file__).parent / "golden_set.jsonl"
@@ -159,7 +160,7 @@ def aggregate(results: list[dict]) -> dict:
 
 
 def run(base_url: str, golden: Path = GOLDEN, timeout: int = 120) -> dict:
-    cases = [json.loads(l) for l in golden.read_text().splitlines() if l.strip()]
+    cases = [json.loads(line) for line in golden.read_text().splitlines() if line.strip()]
     results, lat = [], []
     for c in cases:
         req = urllib.request.Request(
@@ -173,11 +174,16 @@ def run(base_url: str, golden: Path = GOLDEN, timeout: int = 120) -> dict:
         except (OSError, ValueError):
             got = {}
         lat.append((time.time() - t0) * 1000)
-        results.append(score_case(c, got))
+        scored = score_case(c, got)
+        results.append(scored)
+        run_id = got.get("thread_id")
+        if isinstance(run_id, str):
+            emit_evaluation_scores(run_id, scored)
     lat.sort()
     out = aggregate(results)
     out["latency_ms"] = {"p50": lat[len(lat)//2] if lat else 0,
                          "p95": lat[int(len(lat)*0.95)] if lat else 0}
+    flush_traces()
     return out
 
 

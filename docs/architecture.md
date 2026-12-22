@@ -71,6 +71,13 @@ FastAPI runs one LangGraph workflow and uses PostgreSQL for checkpoints and even
 
 The browser reconnects with Last-Event-ID. The evaluation route runs read-only without a durable checkpoint. Review uses a simulated reviewer and the claim and proposal revisions. Payout intents remain pending until the dispatcher and reconciliation are implemented.
 
+The `observability` Compose profile runs self-hosted Langfuse with separate
+PostgreSQL, ClickHouse, Redis and MinIO storage. The API uses explicit
+privacy-allowlisted SDK spans; the evaluation harness attaches deterministic
+boolean scores to opaque trace IDs. Automatic LangGraph input/output capture
+is intentionally not enabled. Tracing is not a readiness dependency, and the
+async LLM judge remains stretch scope.
+
 
 ## Current workflow and MCP permissions
 

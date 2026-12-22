@@ -15,7 +15,9 @@ One claim at a time over generated data. Decisions: COVERED, NOT_COVERED,
 NEEDS_INFO, REFER_SIU. Committed hardening (approved 2026-12-22): PostgreSQL +
 pgvector as system of record, transactional outbox, action-bound approvals with
 server-validated reviewer identity, SSE replay. Stretch: async LLM judge,
-Langfuse, multi-replica, Redis Streams, full VM release drill. Out of scope:
+multi-replica, Redis Streams, full VM release drill. Langfuse self-hosted
+traces and deterministic evaluation scores are now committed (recalibration
+approved 2026-12-22). Out of scope:
 real payments, document OCR, customer chat, production multi-tenant auth,
 cloud deployment.
 

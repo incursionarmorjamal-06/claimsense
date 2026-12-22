@@ -6,8 +6,11 @@ from api.app.agent import rules
 DATA = Path(__file__).resolve().parent.parent / "data"
 CLAIMS = {c["claim_id"]: c for c in json.loads((DATA / "claims.json").read_text())}
 POLICIES = {p["policy_number"]: p for p in json.loads((DATA / "policies.json").read_text())}
-TRUTH = {json.loads(l)["claim_id"]: json.loads(l)
-         for l in (DATA / "ground_truth.jsonl").read_text().splitlines() if l.strip()}
+TRUTH = {
+    json.loads(line)["claim_id"]: json.loads(line)
+    for line in (DATA / "ground_truth.jsonl").read_text().splitlines()
+    if line.strip()
+}
 HISTORY = json.loads((DATA / "claim_history.json").read_text())
 
 

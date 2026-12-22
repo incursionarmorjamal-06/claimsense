@@ -3,10 +3,14 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 Decision = Literal["COVERED", "NOT_COVERED", "NEEDS_INFO", "REFER_SIU"]
 FraudIndicator = Literal["a", "b", "c"]
+TriageStatus = Literal[
+    "awaiting_approval", "recorded", "rejected", "referred",
+    "info_requested", "halted", "assessed",
+]
 
 
 class ClauseHit(BaseModel):
@@ -25,6 +29,11 @@ def search_clauses(query: str, product: str | None = None, k: int = 5) -> list[C
 
 class TriageResult(BaseModel):
     claim_id: str
+    claim_version: int | None = Field(default=None, gt=0, strict=True)
+    run_id: str | None = None
+    proposal_version: int | None = Field(default=None, gt=0, strict=True)
+    action_id: str | None = None
+    delivery_state: str | None = None
     decision: Decision
     payout_amount: int        # INR; 0 unless COVERED
     primary_clause: str
@@ -33,7 +42,7 @@ class TriageResult(BaseModel):
     missing_documents: list[str] = []
     fraud_indicators: list[FraudIndicator] = []
     rationale: str            # plain English, no PII
-    status: Literal["awaiting_approval", "recorded", "rejected", "referred", "info_requested", "halted", "assessed"]
+    status: TriageStatus
     stop_reason: str | None = None
     thread_id: str
     tokens: int | None
@@ -43,12 +52,14 @@ class TriageResult(BaseModel):
 
 
 class ApprovalIn(BaseModel):
-    approve: bool
-    reviewer: str
-    proposal_version: str
-    claim_version: str
+    model_config = ConfigDict(extra="forbid")
+
+    reviewer_id: str = Field(min_length=1, max_length=128)
+    choice: Literal["approve", "edit", "reject"]
+    expected_claim_version: int = Field(gt=0, strict=True)
+    expected_proposal_version: int = Field(gt=0, strict=True)
     note: str = ""
-    payout_override: int | None = Field(default=None, ge=0)   # an edit; must come with a note
+    payout_override: int | None = Field(default=None, ge=0, strict=True)
 
 
 class GuardResult(BaseModel):
@@ -68,6 +79,7 @@ class ClaimSummary(BaseModel):
 
 
 class ClaimDetail(ClaimSummary):
+    claim_version: int | None = Field(default=None, gt=0, strict=True)
     policy_number: str
     documents_received: list[str] = []
     claimant_statement: str = ""        # redacted before it leaves the API

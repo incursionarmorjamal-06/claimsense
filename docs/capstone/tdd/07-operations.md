@@ -4,7 +4,16 @@
 
 ## Scope and design
 
-Own the BRD's containerized delivery and clean-clone verification. Update Compose, CI, API image dependencies, example environment and the operations note. Bring up frontend, API, private MCP and PostgreSQL with pgvector and persistent state. Use R3's migration entrypoint before readiness and R2's repeatable policy import. Use runtime secrets and component readiness from service owners. Keep a key-free verification path. Collect cost/latency and health evidence from R4/R5 and review the rollback criteria with R3. Full VM backup/restore, multi-replica, judge and Langfuse are stretch under the approved calibration.
+Own the BRD's containerized delivery and clean-clone verification. Update
+Compose, CI, API image dependencies, example environment and the operations
+note. Bring up frontend, API, private MCP and PostgreSQL with pgvector and
+persistent state. Add the self-hosted Langfuse observability profile per
+[TDD 08](08-observability.md), with separate persistence, private networking,
+health checks and loopback-published UI. Use R3's migration entrypoint before
+readiness and R2's repeatable policy import. Use runtime secrets and component
+readiness from service owners. Keep a key-free model verification path. Collect
+cost/latency and health evidence from R4/R5 and review rollback criteria with
+R3. Full VM backup/restore, multi-replica and async judging remain stretch.
 
 ## Acceptance and handoff
 

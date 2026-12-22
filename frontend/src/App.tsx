@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import type { ClaimDetail, ClaimSummary, ReplaySnapshot, StreamEvent, TriageResult } from "./api";
 import {
-  ApiError, cancelRun, getClaim, listClaims, startTriage, streamClaimEvents, submitApproval,
+  ApiError, cancelRun, clearSession, getClaim, getStoredReviewer, getStoredToken,
+  login as apiLogin, listClaims, startTriage, streamClaimEvents, submitApproval,
 } from "./api";
 
 type Phase = "loading" | "idle" | "running" | "cancelling" | "awaiting_approval" | "submitting" | "done" | "error";
@@ -23,8 +25,6 @@ interface RunRef {
   cancellation: { response?: Promise<void> } | null;
   paused?: boolean;
 }
-
-const REVIEWER_ID = import.meta.env.VITE_REVIEWER_ID ?? "reviewer-1";
 
 const inr = (n: number) => `INR ${n.toLocaleString("en-IN")}`;
 
@@ -53,6 +53,9 @@ export default function App() {
   const [note, setNote] = useState("");
   const [editAmount, setEditAmount] = useState("");
   const [announcement, setAnnouncement] = useState("");
+  const [reviewerId, setReviewerId] = useState<string | null>(getStoredReviewer());
+  const [loginId, setLoginId] = useState("");
+  const [password, setPassword] = useState("");
 
   const abortRef = useRef<AbortController | null>(null);
   const runRef = useRef<RunRef>({ claimId: "", threadId: null, runId: null, cursor: "", cancellation: null });
@@ -62,8 +65,10 @@ export default function App() {
   const submitLock = useRef(false);
 
   useEffect(() => {
-    listClaims(REVIEWER_ID).then(setClaims).catch((e) => setError(String(e)));
-  }, []);
+    if (reviewerId && getStoredToken()) {
+      listClaims(reviewerId).then(setClaims).catch((e) => setError(String(e)));
+    }
+  }, [reviewerId]);
 
   const push = useCallback((kind: string, text: string) =>
     setLog((l) => [...l.slice(-300), { kind, text }]), []);
@@ -82,7 +87,7 @@ export default function App() {
   const sendQueuedCancellation = useCallback((run: RunRef) => {
     const cancellation = run.cancellation;
     if (!cancellation || cancellation.response || !run.runId) return;
-    cancellation.response = cancelRun(run.runId, REVIEWER_ID, crypto.randomUUID()).catch((e) => {
+    cancellation.response = cancelRun(run.runId, reviewerId ?? "", crypto.randomUUID()).catch((e) => {
       if (run !== runRef.current || run.cancellation !== cancellation) return;
       run.cancellation = null;
       setError(`Cancel request failed: ${String(e)}`);
@@ -222,7 +227,7 @@ export default function App() {
     setError(null);
     announce(`Loading claim ${id}.`);
     try {
-      const detail = await getClaim(id, REVIEWER_ID);
+      const detail = await getClaim(id, reviewerId ?? "");
       if (gen !== genRef.current) return;
       setSelected(detail);
       setPhase("idle");
@@ -253,7 +258,7 @@ export default function App() {
     setError(null);
     announce(`Triage started for ${claimId}.`);
     const idempotencyKey = crypto.randomUUID();
-    startTriage(claimId, REVIEWER_ID, idempotencyKey,
+    startTriage(claimId, reviewerId ?? "", idempotencyKey,
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal)
       .then(async (res) => {
         if (ac.signal.aborted || gen !== genRef.current) return;
@@ -268,7 +273,7 @@ export default function App() {
         if (run.cancellation?.response && run.threadId) {
           await run.cancellation.response;
           if (!run.cancellation || ac.signal.aborted || gen !== genRef.current) return;
-          await streamClaimEvents(claimId, run.threadId, REVIEWER_ID, idempotencyKey,
+          await streamClaimEvents(claimId, run.threadId, reviewerId ?? "", idempotencyKey,
             (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal, run.cursor);
         }
       })
@@ -294,7 +299,7 @@ export default function App() {
     setPhase("running");
     setError(null);
     announce("Reloading the current proposal snapshot.");
-    streamClaimEvents(claimId, threadId, REVIEWER_ID, crypto.randomUUID(),
+    streamClaimEvents(claimId, threadId, reviewerId ?? "", crypto.randomUUID(),
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, signal, "")
       .catch((e) => {
         if (signal?.aborted || gen !== genRef.current) return;
@@ -312,7 +317,7 @@ export default function App() {
     const gen = genRef.current;
     setPhase("running");
     setError(null);
-    streamClaimEvents(selected.claim_id, run.threadId, REVIEWER_ID, crypto.randomUUID(),
+    streamClaimEvents(selected.claim_id, run.threadId, reviewerId ?? "", crypto.randomUUID(),
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal, run.cursor)
       .then((res) => { run.cursor = res.cursor; })
       .catch((e) => {
@@ -356,7 +361,7 @@ export default function App() {
     setPhase("submitting");
     setError(null);
     announce(`Submitting ${choice} for proposal v${a.proposalVersion ?? "?"}.`);
-    submitApproval(a.threadId, claimId, REVIEWER_ID, crypto.randomUUID(),
+    submitApproval(a.threadId, claimId, reviewerId ?? "", crypto.randomUUID(),
       {
         choice,
         expectedClaimVersion: a.claimVersion ?? 0,
@@ -393,13 +398,56 @@ export default function App() {
   const busy = phase === "running" || phase === "cancelling" || phase === "submitting";
   const ageDays = (d: string) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
 
+  const signIn = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    try {
+      const result = await apiLogin(loginId, password);
+      setReviewerId(result.reviewer_id);
+      setPassword("");
+      announce("Signed in.");
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const signOut = () => {
+    clearSession();
+    setReviewerId(null);
+    setClaims([]);
+    setSelected(null);
+    resetRun();
+  };
+
+  if (!reviewerId || !getStoredToken()) {
+    return (
+      <main className="detail">
+        <section className="statement">
+          <h1>ClaimSense</h1>
+          <h2>Reviewer sign in</h2>
+          {error && <p className="error" role="alert">{error}</p>}
+          <form onSubmit={signIn}>
+            <label>Reviewer ID
+              <input value={loginId} onChange={(e) => setLoginId(e.target.value)} autoComplete="username" />
+            </label>
+            <label>Password
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+            </label>
+            <button type="submit">Sign in</button>
+          </form>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <div className="layout">
       <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
       <aside className="queue">
         <h1>ClaimSense</h1>
         <p className="sub">Aster General Insurance — triage copilot</p>
-        <p className="sub">Reviewer: {REVIEWER_ID} (simulated)</p>
+        <p className="sub">Reviewer: {reviewerId}</p>
+        <button type="button" className="ghost" onClick={signOut}>Sign out</button>
         <ul className="claim-list">
           {claims.map((c) => (
             <li key={c.claim_id}>

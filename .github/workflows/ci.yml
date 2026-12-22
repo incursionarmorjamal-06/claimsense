@@ -21,13 +21,23 @@ jobs:
       TEST_DATABASE_URL: postgresql://claimsense:claimsense-test@localhost:5432/claimsense
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install -r api/requirements.txt -r mcp_server/requirements.txt
-      - run: pip install pytest
-      - run: python scripts/generate_claims_data.py --seed 42 --claims 60 --out data
-      - run: python eval/build_golden_set.py
-      - run: pytest tests -q
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.7.20"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --locked --all-packages
+      - run: uv run --locked ruff check
+      - run: uv run --locked mypy
+      - run: uv run --locked python scripts/generate_claims_data.py --seed 42 --claims 60 --out data
+      - run: uv run --locked python eval/build_golden_set.py
+      - run: uv run --locked pytest tests -q --cov --cov-report=term-missing --cov-report=xml:coverage.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-coverage
+          path: coverage.xml
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -38,8 +48,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: npm ci
+      - run: npm run typecheck
       - run: npm run build
-      - run: npm test
+      - run: npm run test:coverage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-coverage
+          path: frontend/coverage/lcov.info
   compose-smoke:
     runs-on: ubuntu-latest
     env:
@@ -52,7 +68,11 @@ jobs:
       OPENAI_API_KEY: ""
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install pytest
-      - run: CLAIMSENSE_COMPOSE_SMOKE=1 pytest tests/test_ops_compose.py -q
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.7.20"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - run: uv sync --locked --all-packages
+      - run: CLAIMSENSE_COMPOSE_SMOKE=1 uv run --locked pytest tests/test_ops_compose.py -q

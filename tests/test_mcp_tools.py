@@ -6,9 +6,12 @@ from starlette.testclient import TestClient
 
 from mcp_server.dispatch import DeliveryState, LeasedPayout
 from mcp_server.server import (
-    CREDENTIALS, ApprovalDenied, ClaimEvidence, CommitReceipt, create_server,
+    CREDENTIALS,
+    ApprovalDenied,
+    ClaimEvidence,
+    CommitReceipt,
+    create_server,
 )
-
 
 TOKENS = {variable: f"fixture-{scope}" for variable, scope in CREDENTIALS.items()}
 

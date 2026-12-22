@@ -6,6 +6,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
@@ -46,8 +47,12 @@ def _approval_claim() -> str:
 
 def _request(url: str, *, method: str = "GET", headers: dict | None = None, body: bytes | None = None):
     request = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return response.status, response.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return response.status, response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise AssertionError(f"HTTP {exc.code} for {url}: {detail}") from exc
 
 
 def _wait_for(url: str, *, expect_json: bool = False) -> str:
@@ -84,6 +89,56 @@ def _frames(stream: str) -> list[tuple[str, dict, str]]:
     return frames
 
 
+@pytest.mark.skipif(shutil.which("docker") is None, reason="Docker Compose is required")
+def test_observability_profile_compose_configuration():
+    project = f"claimsense-config-{uuid.uuid4().hex[:8]}"
+    with tempfile.TemporaryDirectory() as temp_dir:
+        env_file = Path(temp_dir) / "compose.env"
+        env_file.write_text(
+            "\n".join(
+                [
+                    "POSTGRES_PASSWORD=claimsense-config-password",
+                    "MCP_READ_TOKEN=claimsense-config-read",
+                    "MCP_DECIDE_TOKEN=claimsense-config-decide",
+                    "MCP_DOCUMENT_TOKEN=claimsense-config-document",
+                    "MCP_SIU_TOKEN=claimsense-config-siu",
+                    "MCP_PAYOUT_TOKEN=claimsense-config-payout",
+                    "JWT_SECRET=" + "a" * 48,
+                    "AUTH_BOOTSTRAP_PASSWORD=config-bootstrap-password",
+                    "SIMULATED_AUTH_ENABLED=false",
+                    "LANGFUSE_ENABLED=false",
+                    "LANGFUSE_SALT=config-salt",
+                    "LANGFUSE_ENCRYPTION_KEY=" + "a" * 64,
+                    "LANGFUSE_NEXTAUTH_SECRET=config-nextauth",
+                    "LANGFUSE_POSTGRES_PASSWORD=config-postgres",
+                    "LANGFUSE_CLICKHOUSE_PASSWORD=config-clickhouse",
+                    "LANGFUSE_REDIS_AUTH=config-redis",
+                    "LANGFUSE_MINIO_ROOT_PASSWORD=config-minio",
+                    "LANGFUSE_INIT_ORG_ID=config-org",
+                    "LANGFUSE_INIT_PROJECT_ID=config-project",
+                    "LANGFUSE_INIT_PROJECT_PUBLIC_KEY=pk-lf-config",
+                    "LANGFUSE_INIT_PROJECT_SECRET_KEY=sk-lf-config",
+                    "LANGFUSE_INIT_USER_EMAIL=config@example.invalid",
+                    "LANGFUSE_INIT_USER_PASSWORD=config-user-password",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        _compose(project, env_file, "config", "--quiet")
+        services = _compose(
+            project, env_file, "--profile", "observability", "config", "--services"
+        ).stdout.splitlines()
+        assert {
+            "langfuse-postgres",
+            "langfuse-clickhouse",
+            "langfuse-minio",
+            "langfuse-redis",
+            "langfuse-worker",
+            "langfuse-web",
+        }.issubset(services)
+
+
 @pytest.mark.skipif(
     os.environ.get("CLAIMSENSE_COMPOSE_SMOKE") != "1" or shutil.which("docker") is None,
     reason="set CLAIMSENSE_COMPOSE_SMOKE=1 on a Docker-enabled runner",
@@ -109,12 +164,32 @@ def test_key_free_compose_startup_and_safe_replay():
                     "FRONTEND_BIND_ADDRESS=127.0.0.1",
                     f"FRONTEND_PUBLISHED_PORT={frontend_port}",
                     f"MCP_READ_CLAIM_IDS={claim_id}",
+                    f"AUTH_BOOTSTRAP_CLAIM_IDS={claim_id}",
                     "MCP_READ_TOKEN=claimsense-smoke-read",
                     "MCP_DECIDE_TOKEN=claimsense-smoke-decide",
                     "MCP_DOCUMENT_TOKEN=claimsense-smoke-document",
                     "MCP_SIU_TOKEN=claimsense-smoke-siu",
                     "MCP_PAYOUT_TOKEN=claimsense-smoke-payout",
+                    "JWT_SECRET=" + "b" * 48,
+                    "AUTH_BOOTSTRAP_PASSWORD=smoke-bootstrap-password",
+                    "SIMULATED_AUTH_ENABLED=false",
                     "OPENAI_API_KEY=",
+                    "LANGFUSE_ENABLED=false",
+                    "LANGFUSE_VERSION=4.75.0",
+                    "LANGFUSE_SALT=smoke-langfuse-salt",
+                    "LANGFUSE_ENCRYPTION_KEY=" + "a" * 64,
+                    "LANGFUSE_NEXTAUTH_SECRET=smoke-nextauth-secret",
+                    "LANGFUSE_POSTGRES_PASSWORD=smoke-langfuse-postgres",
+                    "LANGFUSE_CLICKHOUSE_PASSWORD=smoke-clickhouse-password",
+                    "LANGFUSE_REDIS_AUTH=smoke-redis-password",
+                    "LANGFUSE_MINIO_ROOT_USER=langfuse",
+                    "LANGFUSE_MINIO_ROOT_PASSWORD=smoke-minio-password",
+                    "LANGFUSE_INIT_ORG_ID=smoke-org",
+                    "LANGFUSE_INIT_PROJECT_ID=smoke-project",
+                    "LANGFUSE_INIT_PROJECT_PUBLIC_KEY=pk-lf-smoke-public",
+                    "LANGFUSE_INIT_PROJECT_SECRET_KEY=sk-lf-smoke-secret",
+                    "LANGFUSE_INIT_USER_EMAIL=smoke@example.invalid",
+                    "LANGFUSE_INIT_USER_PASSWORD=smoke-user-password",
                 ]
             )
             + "\n",
@@ -123,13 +198,27 @@ def test_key_free_compose_startup_and_safe_replay():
         env_file.chmod(0o600)
         try:
             _compose(project, env_file, "config", "--quiet")
+            _compose(project, env_file, "--profile", "observability", "config", "--quiet")
             _compose(project, env_file, "up", "--build", "-d")
             api_url = f"http://127.0.0.1:{api_port}"
             frontend_url = f"http://127.0.0.1:{frontend_port}"
             _wait_for(f"{api_url}/health", expect_json=True)
             _wait_for(f"{frontend_url}/")
 
-            _, claims_body = _request(f"{frontend_url}/api/claims")
+            _, login_body = _request(
+                f"{frontend_url}/api/auth/login",
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                body=json.dumps({
+                    "reviewer_id": "handler",
+                    "password": "smoke-bootstrap-password",
+                }).encode(),
+            )
+            token = json.loads(login_body)["access_token"]
+            auth_headers = {"Authorization": f"Bearer {token}"}
+            _, claims_body = _request(
+                f"{frontend_url}/api/claims", headers=auth_headers
+            )
             assert claim_id in {row["claim_id"] for row in json.loads(claims_body)}
             _, metrics = _request(f"{api_url}/metrics")
             assert "claimsense_uptime_seconds" in metrics
@@ -156,7 +245,11 @@ def test_key_free_compose_startup_and_safe_replay():
             _, stream = _request(
                 f"{api_url}/claims/{claim_id}/triage",
                 method="POST",
-                headers={"Accept": "text/event-stream", "Idempotency-Key": request_key},
+                headers={
+                    **auth_headers,
+                    "Accept": "text/event-stream",
+                    "Idempotency-Key": request_key,
+                },
                 body=b"",
             )
             initial_frames = _frames(stream)
@@ -169,7 +262,7 @@ def test_key_free_compose_startup_and_safe_replay():
             _wait_for(f"{api_url}/health", expect_json=True)
             _, replay = _request(
                 f"{api_url}/claims/{claim_id}/events/{thread_id}",
-                headers={"X-Reviewer-ID": "handler"},
+                headers={**auth_headers, "X-Reviewer-ID": "handler"},
             )
             replay_frames = _frames(replay)
             snapshots = [data for event, data, _ in replay_frames if event == "snapshot"]
@@ -192,10 +285,10 @@ def test_key_free_compose_startup_and_safe_replay():
             ).stdout.strip()
             reject_body = json.dumps(
                 {
-                    "approve": False,
-                    "reviewer": "handler",
-                    "proposal_version": approval["proposal_version"],
-                    "claim_version": approval["claim_version"],
+                    "reviewer_id": "handler",
+                    "choice": "reject",
+                    "expected_proposal_version": approval["proposal_version"],
+                    "expected_claim_version": approval["claim_version"],
                 }
             ).encode()
             _, rejection_stream = _request(
@@ -206,6 +299,7 @@ def test_key_free_compose_startup_and_safe_replay():
                     "Content-Type": "application/json",
                     "Idempotency-Key": request_key,
                     "X-Reviewer-ID": "handler",
+                    **auth_headers,
                 },
                 body=reject_body,
             )

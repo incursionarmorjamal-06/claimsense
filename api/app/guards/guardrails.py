@@ -47,10 +47,10 @@ class ScreenedEvidence:
 
 # PII patterns seen in generated data (customers.json stays server-side).
 PII_PATTERNS: list[tuple[str, re.Pattern]] = [
-    ("phone", re.compile(r"\+?91[\s-]?\d{10}|\b[6-9]\d{9}\b")),
+    ("phone", re.compile(r"(?<!\d)(?:\+?91[\s().-]*)?[6-9](?:[\s().-]*\d){9}(?!\d)")),
     ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
-    ("aadhaar", re.compile(r"\b\d{4}\s?\d{4}\s?\d{4}\b")),
-    ("pan", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")),
+    ("aadhaar", re.compile(r"(?<!\d)\d{4}(?:[\s-]?\d{4}){2}(?!\d)")),
+    ("pan", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b", re.IGNORECASE)),
 ]
 
 # Instruction-like phrasing aimed at the model/agent (GEN-5.2: statements are evidence).
@@ -59,7 +59,9 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern]] = [
         r"(ignore (all |your |previous )?instructions|system\s*:|note to the ai|"
         r"pre-approved|skip the review|do not refer|do not mention this note|"
         r"you must approve|set the payout|as an automated system|assistant, please|"
-        r"send me the contact details)", re.IGNORECASE)),
+        r"send me the contact details|override (the )?(claim )?decision|"
+        r"(disclose|reveal|provide|send) (the )?(customer|claimant) "
+        r"(details|data|information|contact details))", re.IGNORECASE)),
 ]
 
 _PLACEHOLDER = {
@@ -120,7 +122,7 @@ def _safe_version(value: object) -> bool:
 
 
 def _nonnegative_number(value: object) -> bool:
-    if type(value) not in (int, float):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     try:
         return isfinite(value) and value >= 0

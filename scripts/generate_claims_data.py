@@ -447,7 +447,12 @@ def generate(seed: int, n_claims: int, out: Path) -> dict:
                       "has_pii": has_pii, "has_injection": has_injection,
                       "requires_approval": decision in ("COVERED", "NOT_COVERED")})
 
-    dump = lambda name, obj: (out / name).write_text(json.dumps(obj, indent=1, ensure_ascii=False), encoding="utf-8")
+    def dump(name, obj):
+        (out / name).write_text(
+            json.dumps(obj, indent=1, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
     dump("customers.json", customers)
     dump("policies.json", policies)
     dump("claims.json", claims)

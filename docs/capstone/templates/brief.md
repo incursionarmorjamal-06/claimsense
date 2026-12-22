@@ -13,8 +13,8 @@
 4. PostgreSQL as system of record and commit boundary: claim/proposal versions, approvals, timelines, audit events, transactional outbox; pgvector for policy-clause retrieval scoped by product, policy version and effective date.
 5. Minimized, PII-screened evidence into LangGraph state, checkpoints, prompts, SSE, traces and judge exports; raw PII confined to a restricted evidence store.
 6. Recoverable delivery of external actions via outbox dispatcher with stable `action_id`, idempotency keys and delivery states (`PENDING`, `IN_FLIGHT`, `SUCCEEDED`, `UNKNOWN`, `FAILED`, dead-letter/reconciliation).
-7. Measured evaluation (committed): ≥20-case golden set, baseline vs. final on identical claims and policy versions, unseen-seed run, cost/latency per run. *Stretch:* asynchronous LLM-judge rubric scores on screened snapshots.
-8. Reproducible deployment (committed): containerised stack runs from a clean clone with migrations, runtime secrets, private networking, health/readiness per dependency, and a rollback note. *Stretch:* full VM release verification — backup/restore drill, retention/deletion rules, secret rotation, provider-outage behavior — and the Langfuse trace/eval dependency.
+7. Measured evaluation (committed): ≥20-case golden set, baseline vs. final on identical claims and policy versions, unseen-seed run, cost/latency per run, and allowlisted Langfuse trace/evaluation-score export. *Stretch:* asynchronous LLM-judge rubric scores on screened snapshots.
+8. Reproducible deployment (committed): containerised stack runs from a clean clone with migrations, runtime secrets, private networking, health/readiness per dependency, and a rollback note. Langfuse runs as a self-hosted Compose profile with separate persistent stores. *Stretch:* full VM release verification — backup/restore drill, retention/deletion rules, secret rotation and provider-outage behavior.
 
 ## Explicit requirements and constraints
 
@@ -32,7 +32,7 @@ From the organizer brief (binding unless organizer confirms otherwise):
 
 - Assumes the organizer's hackathon scorecard and unseen-seed protocol still apply.
 - PostgreSQL is the runtime system of record. The design calls for pgvector retrieval and a verified import of historical data.
-- Decided 2026-12-22 (Jamal): committed scope = core hardening — PostgreSQL+pgvector, transactional outbox, action-bound approvals, SSE replay. Stretch = async LLM judge, Langfuse, multi-replica API, Redis Streams, full VM release drill. Deferred = production reviewer auth, cloud deployment.
+- Decided 2026-12-22 (Jamal): committed scope = core hardening — PostgreSQL+pgvector, transactional outbox, action-bound approvals, SSE replay, self-hosted Langfuse traces and deterministic eval scores. Stretch = async LLM judge, multi-replica API, Redis Streams, full VM release drill. Deferred = production reviewer auth, cloud deployment.
 - Open: effective team schedule and code freeze (brief dates were 21–22 Dec; today is 22 Dec). Recalibrate if the team confirms a different window.
 
 ## Data and integrations
@@ -51,7 +51,7 @@ Safe failure (architecture.md release acceptance): raw PII absent from state/che
 
 ## Out of scope, as agreed (brief §1.2, unless organizer extends)
 
-Real payments, emails, document OCR/uploads, customer-facing chat, cloud deployment, production multi-tenant authentication (deferred per 2026-12-22 decision). Deferred architecture items — multi-replica API, Redis Streams worker pools, shared cache, async LLM judge, Langfuse, full VM release drill — are stretch scope gated on the committed core and measured need.
+Real payments, emails, document OCR/uploads, customer-facing chat, cloud deployment, production multi-tenant authentication (deferred per 2026-12-22 decision). Deferred architecture items — multi-replica API, Redis Streams worker pools, shared cache, async LLM judge, full VM release drill — are stretch scope gated on the committed core and measured need.
 
 ## Approval and evidence
 

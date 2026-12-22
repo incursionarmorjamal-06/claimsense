@@ -199,6 +199,8 @@ class RunStore:
                              status, lease_epoch, lease_owner, lease_until""",
                 (worker_id, lease_seconds, resumed_status, run_id),
             ).fetchone()
+        if row is None:
+            raise RunLeaseConflict(f"run {run_id!r} changed while acquiring its lease")
         return _run_from_row(row)
 
     def renew(
