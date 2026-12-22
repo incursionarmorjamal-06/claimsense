@@ -132,6 +132,11 @@ async def _journal() -> AsyncConnection:
     return await AsyncConnection.connect(os.environ["DATABASE_URL"])
 
 
+def _configured_reviewers() -> set[str]:
+    return {reviewer.strip() for reviewer in os.environ.get(
+        "SIMULATED_REVIEWER_IDS", "handler").split(",") if reviewer.strip()}
+
+
 async def _publish(thread_id: str, event: str, payload: dict) -> None:
     async with await _journal() as db:
         # Serialize sequence allocation for this run through commit.
@@ -180,9 +185,11 @@ def _launch(g, thread_id: str, initial: dict | Command) -> None:
     task.add_done_callback(lambda _: _running.pop(thread_id, None))
 
 
-def _stream(thread_id: str, cursor: int = 0) -> StreamingResponse:
+def _stream(thread_id: str, cursor: int = 0, snapshot: dict | None = None) -> StreamingResponse:
     async def gen() -> AsyncIterator[str]:
         nonlocal cursor
+        if snapshot is not None:
+            yield _sse("snapshot", snapshot, f"{thread_id}.{cursor}")
         while True:
             async with await _journal() as db:
                 rows = await (await db.execute(
@@ -227,26 +234,63 @@ async def triage_stream(claim_id: str, request: Request, idempotency_key: str = 
     return _stream(thread_id)
 
 
+@router.get("/claims/{claim_id}/events")
 @router.get("/claims/{claim_id}/events/{thread_id}")
-async def replay(claim_id: str, thread_id: str, last_event_id: str = Header(default=""),
-                 idempotency_key: str = Header(min_length=1, max_length=128)):
+async def replay(claim_id: str, thread_id: str | None = None,
+                 last_event_id: str = Header(default=""),
+                 idempotency_key: str | None = Header(default=None, min_length=1, max_length=128),
+                 reviewer_id: str | None = Header(default=None, alias="X-Reviewer-ID")):
+    if reviewer_id not in _configured_reviewers():
+        raise HTTPException(403, "unknown reviewer")
+    if not thread_id:
+        raise HTTPException(422, "thread_id is required")
+    snapshot = None
     async with await _journal() as db:
-        if not await (await db.execute("SELECT 1 FROM triage_starts WHERE claim_id=%s AND thread_id=%s AND request_key=%s",
-                          (claim_id, thread_id, idempotency_key))).fetchone():
+        if idempotency_key:
+            start = await (await db.execute(
+                "SELECT 1 FROM triage_starts WHERE claim_id=%s AND thread_id=%s AND request_key=%s",
+                (claim_id, thread_id, idempotency_key))).fetchone()
+        else:
+            start = await (await db.execute(
+                "SELECT 1 FROM triage_starts WHERE claim_id=%s AND thread_id=%s",
+                (claim_id, thread_id))).fetchone()
+        if not start:
             raise HTTPException(404, "unknown run")
         owner, _, seq = last_event_id.partition(".")
-        cursor = int(seq) if owner == thread_id and seq.isascii() and seq.isdecimal() and len(seq) < 19 else 0
-        if cursor and not await (await db.execute("SELECT 1 FROM triage_events WHERE seq=%s AND thread_id=%s",
-                                     (cursor, thread_id))).fetchone():
-            cursor = 0
-    return _stream(thread_id, cursor)
+        cursor = None
+        if owner == thread_id and seq.isascii() and seq.isdecimal() and len(seq) <= 19:
+            value = int(seq)
+            if 0 < value <= 2**63 - 1:
+                cursor = value
+        if cursor is not None and not await (await db.execute(
+                "SELECT 1 FROM triage_events WHERE seq=%s AND thread_id=%s", (cursor, thread_id))).fetchone():
+            cursor = None
+        if cursor is None:
+            await db.execute("SELECT thread_id FROM triage_starts WHERE claim_id=%s AND thread_id=%s FOR SHARE",
+                             (claim_id, thread_id))
+            rows = await (await db.execute(
+                "SELECT seq,event,payload FROM triage_events WHERE thread_id=%s ORDER BY seq",
+                (thread_id,))).fetchall()
+            watermark = rows[-1][0] if rows else 0
+            snapshot = {
+                "thread_id": thread_id,
+                "watermark": watermark,
+                "events": [{"seq": seq, "event": event, "data": payload}
+                           for seq, event, payload in rows],
+            }
+            cursor = watermark
+    return _stream(thread_id, cursor, snapshot)
 
 
 @router.post("/approvals/{thread_id}")
 async def approve(thread_id: str, body: ApprovalIn, request: Request,
-                  idempotency_key: str = Header(min_length=1, max_length=128)):
-    reviewers = os.environ.get("SIMULATED_REVIEWER_IDS", "handler").split(",")
-    if body.reviewer not in {reviewer.strip() for reviewer in reviewers if reviewer.strip()}:
+                  idempotency_key: str = Header(min_length=1, max_length=128),
+                  reviewer_id: str | None = Header(default=None, alias="X-Reviewer-ID")):
+    if reviewer_id is None:
+        raise HTTPException(403, "reviewer identity required")
+    if reviewer_id != body.reviewer:
+        raise HTTPException(403, "reviewer identity mismatch")
+    if reviewer_id not in _configured_reviewers():
         raise HTTPException(403, "unknown reviewer")
     async with await _journal() as db:
         if not await (await db.execute("SELECT 1 FROM triage_starts WHERE thread_id=%s AND request_key=%s",

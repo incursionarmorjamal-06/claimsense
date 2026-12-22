@@ -61,6 +61,12 @@ export interface StreamEvent {
   data: Record<string, unknown>;
 }
 
+export interface ReplaySnapshot {
+  thread_id: string;
+  watermark: number;
+  events: { seq: number; event: string; data: StreamEvent["data"] }[];
+}
+
 export interface ApprovalInput {
   choice: "approve" | "edit" | "reject";
   expectedClaimVersion: number;
@@ -173,12 +179,12 @@ export function createSseParser(onFrame: (frame: SseFrame) => void) {
 
 // ----------------------------- cursors -----------------------------
 
-function splitCursor(id: string): { claim: string; seq: number } | null {
+function splitCursor(id: string): { owner: string; seq: number } | null {
   const dot = id.lastIndexOf(".");
   if (dot <= 0) return null;
   const seq = Number(id.slice(dot + 1));
   if (!Number.isSafeInteger(seq) || seq < 0) return null;
-  return { claim: id.slice(0, dot), seq };
+  return { owner: id.slice(0, dot), seq };
 }
 
 // ----------------------------- HTTP helpers -----------------------------
@@ -224,9 +230,8 @@ async function consumeStream(
     const next = splitCursor(frame.id);
     const previous = splitCursor(state.cursor);
     const snapshot = frame.event === "snapshot";
-    if (next && next.claim !== claimId) return;
     if (!snapshot && (frame.id === state.cursor ||
-        (next && previous && previous.claim === claimId && next.seq <= previous.seq))) return;
+        (next && previous && next.owner === previous.owner && next.seq <= previous.seq))) return;
     let data: Record<string, unknown>;
     try {
       data = JSON.parse(frame.data);
@@ -236,8 +241,9 @@ async function consumeStream(
     if (typeof data.claim_id === "string" && data.claim_id !== claimId) return;
     if (typeof data.thread_id === "string" && state.threadId && state.threadId !== data.thread_id) return;
     if (typeof data.thread_id === "string") state.threadId = data.thread_id;
+    if (next && next.owner !== claimId && next.owner !== state.threadId) return;
     if (!snapshot && (state.needsSnapshot ||
-        (next && previous && previous.claim === claimId && next.seq > previous.seq + 1))) {
+        (next && previous && next.owner === previous.owner && next.seq > previous.seq + 1))) {
       state.needsSnapshot = true;
       throw new SnapshotRequired();
     }

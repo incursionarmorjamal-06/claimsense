@@ -179,6 +179,40 @@ describe("App", () => {
     expect(await screen.findByText(/Proposal v3 under review/)).toBeInTheDocument();
   });
 
+  it("replays journal events from a stale-cursor snapshot", async () => {
+    const triage = new FakeStream();
+    const snapshot = new FakeStream();
+    const { calls } = mockFetch(baseRoutes((url) => {
+      if (url === "/api/claims/C1/triage") return sseResponse(triage);
+      if (url === "/api/approvals/t1") {
+        return jsonResponse({ code: "stale_proposal", message: "proposal changed" }, 409);
+      }
+      if (url.startsWith("/api/claims/C1/events")) return sseResponse(snapshot);
+      return undefined;
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await openClaim(user);
+    await startTriage(user, triage);
+
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.url.startsWith("/api/claims/C1/events"))).toBe(true);
+    });
+    snapshot.push(sseFrame("t1.20", "snapshot", {
+      thread_id: "t1",
+      watermark: 20,
+      events: [
+        { seq: 19, event: "decision", data: triageResultData({ proposal_version: 3 }) },
+        { seq: 20, event: "approval_required", data: {
+          thread_id: "t1", run_id: "r1", claim_version: 7, proposal_version: 3,
+        } },
+      ],
+    }));
+    snapshot.close();
+    expect(await screen.findByText(/Proposal v3 under review/)).toBeInTheDocument();
+  });
+
   it("reconnects a dropped run stream through the read route", async () => {
     const triage = new FakeStream();
     const replay = new FakeStream();

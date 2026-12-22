@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClaimDetail, ClaimSummary, StreamEvent, TriageResult } from "./api";
+import type { ClaimDetail, ClaimSummary, ReplaySnapshot, StreamEvent, TriageResult } from "./api";
 import {
   ApiError, cancelRun, getClaim, listClaims, startTriage, streamClaimEvents, submitApproval,
 } from "./api";
@@ -94,7 +94,7 @@ export default function App() {
   }, [announce]);
 
   /** Apply one SSE event. Frames from a previously selected claim are dropped. */
-  const handleEvent = useCallback((ev: StreamEvent) => {
+  const handleEvent = useCallback(function applyEvent(ev: StreamEvent) {
     const data = ev.data;
     const claimId = typeof data.claim_id === "string" ? data.claim_id : null;
     if (claimId && claimId !== selectedIdRef.current) return;
@@ -139,6 +139,23 @@ export default function App() {
       case "snapshot": {
         // Authorized state replacement from the read route.
         const snap = data as Record<string, unknown>;
+        if (Array.isArray(snap.events)) {
+          const history = snap as unknown as ReplaySnapshot;
+          setLog([]);
+          setResult(null);
+          setApproval(null);
+          setDeliveryState(null);
+          setError(null);
+          setPhase("running");
+          for (const entry of history.events) {
+            applyEvent({
+              id: `${history.thread_id}.${entry.seq}`,
+              event: entry.event,
+              data: entry.data,
+            });
+          }
+          break;
+        }
         setResult(snap.result ? snap.result as unknown as TriageResult : null);
         if (snap.approval && typeof snap.approval === "object") {
           const a = snap.approval as Record<string, unknown>;

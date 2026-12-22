@@ -78,7 +78,7 @@ def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
 
     async def exercise(saver):
         app.state.graph = graph.build_graph(checkpointer=saver)
-        headers = {"Idempotency-Key": "test-start"}
+        headers = {"Idempotency-Key": "test-start", "X-Reviewer-ID": "handler"}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             start_url = f"/claims/{claim_id}/triage"
             start = await client.post(start_url, headers=headers)
@@ -86,7 +86,21 @@ def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
             thread = reviewed["thread_id"]
             assert (await client.post(start_url, headers=headers)).text == start.text
             replay = await client.get(f"/claims/{claim_id}/events/{thread}", headers=headers)
-            assert replay.text == start.text
+            start_frames = [frame.splitlines() for frame in start.text.strip().split("\n\n")]
+            expected_events = [
+                {"seq": int(event_id.rsplit(".", 1)[1]),
+                 "event": event.removeprefix("event: "),
+                 "data": json.loads(data.removeprefix("data: "))}
+                for event_id, event, data in start_frames
+            ]
+            event_id, event, data = replay.text.strip().splitlines()
+            assert event_id == start_frames[-1][0]
+            assert event == "event: snapshot"
+            assert json.loads(data.removeprefix("data: ")) == {
+                "thread_id": thread,
+                "watermark": expected_events[-1]["seq"],
+                "events": expected_events,
+            }
             endpoint = f"/approvals/{thread}"
             payload = {"reviewer": "handler", "approve": True,
                        "claim_version": reviewed["claim_version"],
