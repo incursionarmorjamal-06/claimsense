@@ -3,7 +3,7 @@ services:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: claimsense
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-claimsense-local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: claimsense
     volumes:
       - postgres-data:/var/lib/postgresql/data
@@ -12,59 +12,152 @@ services:
       interval: 2s
       timeout: 5s
       retries: 20
+      start_period: 5s
+
+  bootstrap:
+    image: claimsense-api:${CLAIMSENSE_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/claimsense
+      DATA_DIR: /tmp/claimsense-seed
+      DATA_SEED: ${DATA_SEED:-42}
+      DATA_CLAIMS: ${DATA_CLAIMS:-60}
+    volumes:
+      - runtime-data:/runtime-data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - sh
+      - -ec
+      - |
+        seed_dir=$$(mktemp -d)
+        trap 'rm -rf "$$seed_dir"' EXIT
+        export DATA_DIR="$$seed_dir"
+        python -m db.migrate
+        python scripts/generate_claims_data.py --seed "$${DATA_SEED}" --claims "$${DATA_CLAIMS}" --out "$$seed_dir"
+        python scripts/import_policy.py --data-dir "$$seed_dir" --emit-manifest
+        python scripts/import_policy.py --data-dir "$$seed_dir"
+        python -c 'import os; from api.app.persistence.datasets import import_dataset; print(import_dataset(os.environ["DATA_DIR"], os.environ["DATABASE_URL"]))'
+        mkdir -p /runtime-data/policy_wordings
+        install -m 0444 "$$seed_dir/claims.json" /runtime-data/claims.json
+        install -m 0444 "$$seed_dir/policies.json" /runtime-data/policies.json
+        install -m 0444 "$$seed_dir/claim_history.json" /runtime-data/claim_history.json
+        cp -a "$$seed_dir/policy_wordings/." /runtime-data/policy_wordings/
+    restart: "no"
 
   claims-mcp:
+    image: claimsense-mcp:${CLAIMSENSE_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: mcp_server/Dockerfile
     environment:
       DATA_DIR: /data
-      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://claimsense:${POSTGRES_PASSWORD:-claimsense-local}@postgres:5432/claimsense}
-      MCP_READ_TOKEN: ${MCP_READ_TOKEN:?set MCP_READ_TOKEN}
-      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN}
-      MCP_DOCUMENT_TOKEN: ${MCP_DOCUMENT_TOKEN:?set MCP_DOCUMENT_TOKEN}
-      MCP_SIU_TOKEN: ${MCP_SIU_TOKEN:?set MCP_SIU_TOKEN}
-      MCP_PAYOUT_TOKEN: ${MCP_PAYOUT_TOKEN:?set MCP_PAYOUT_TOKEN}
-      MCP_READ_CLAIM_IDS: ${MCP_READ_CLAIM_IDS:-}
+      DATABASE_URL: postgresql://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/claimsense
+      MCP_READ_TOKEN: ${MCP_READ_TOKEN:?set MCP_READ_TOKEN in .env}
+      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN in .env}
+      MCP_DOCUMENT_TOKEN: ${MCP_DOCUMENT_TOKEN:?set MCP_DOCUMENT_TOKEN in .env}
+      MCP_SIU_TOKEN: ${MCP_SIU_TOKEN:?set MCP_SIU_TOKEN in .env}
+      MCP_PAYOUT_TOKEN: ${MCP_PAYOUT_TOKEN:?set MCP_PAYOUT_TOKEN in .env}
+      MCP_READ_CLAIM_IDS: ${MCP_READ_CLAIM_IDS:-CLM-20260001}
       MCP_PAYOUT_SIMULATOR_DB: /simulator/payouts.sqlite
       MCP_PORT: "8001"
     volumes:
-      - ./data:/data:ro
+      - runtime-data:/data:ro
       - payout-simulator:/simulator
     depends_on:
       postgres:
         condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
 
   api:
+    image: claimsense-api:${CLAIMSENSE_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: api/Dockerfile
     environment:
       DATA_DIR: /data
-      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://claimsense:${POSTGRES_PASSWORD:-claimsense-local}@postgres:5432/claimsense}
+      DATABASE_URL: postgresql://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/claimsense
       MCP_URL: http://claims-mcp:8001/mcp
-      MCP_READ_TOKEN: ${MCP_READ_TOKEN:?set MCP_READ_TOKEN}
-      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN}
+      MCP_READ_TOKEN: ${MCP_READ_TOKEN:?set MCP_READ_TOKEN in .env}
+      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN in .env}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
       MAX_COST_USD_PER_CLAIM: ${MAX_COST_USD_PER_CLAIM:-0.02}
+      SIMULATED_REVIEWER_IDS: ${SIMULATED_REVIEWER_IDS:-handler}
     volumes:
-      - ./data:/data:ro
+      - runtime-data:/data:ro
     ports:
-      - "8000:8000"
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${API_PUBLISHED_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+      claims-mcp:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json, urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); assert json.load(r)['status'] == 'ok'"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  frontend:
+    image: claimsense-frontend:${CLAIMSENSE_IMAGE_TAG:-local}
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PUBLISHED_PORT:-5173}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  dispatcher:
+    image: claimsense-mcp:${CLAIMSENSE_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: mcp_server/Dockerfile
+    profiles: ["dispatch"]
+    command: ["python", "-m", "mcp_server.worker"]
+    environment:
+      DATABASE_URL: postgresql://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/claimsense
+      MCP_URL: http://claims-mcp:8001/mcp
+      MCP_PAYOUT_TOKEN: ${MCP_PAYOUT_TOKEN:?set MCP_PAYOUT_TOKEN in .env}
+      MCP_PAYOUT_SIMULATOR_DB: /simulator/payouts.sqlite
+    volumes:
+      - payout-simulator:/simulator
     depends_on:
       postgres:
         condition: service_healthy
       claims-mcp:
-        condition: service_started
-
-  frontend:
-    build: ./frontend
-    ports:
-      - "5173:80"
-    depends_on:
-      - api
+        condition: service_healthy
 
 volumes:
   postgres-data:
+  runtime-data:
   payout-simulator:

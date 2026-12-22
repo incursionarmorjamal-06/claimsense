@@ -20,11 +20,11 @@ _CLAIM_FIELDS = {
     "claim_id", "claim_version", "policy_number", "customer_id", "product",
     "claim_type", "incident_date", "reported_date", "status", "vehicle",
     "estimate", "claimed_amount", "documents_received", "claimant_statement",
-    "items", "trip",
+    "items", "trip", "guard_codes",
 }
 _POLICY_FIELDS = {
-    "policy_number", "customer_id", "product", "inception_date", "expiry_date",
-    "sum_insured", "deductible", "currency", "policy_version",
+    "claim_id", "policy_number", "customer_id", "product", "inception_date",
+    "expiry_date", "sum_insured", "deductible", "currency", "policy_version",
 }
 _HISTORY_FIELDS = {"customer_id", "claim_id", "date", "type", "amount", "status"}
 _ITEM_CATEGORIES = {
@@ -67,6 +67,10 @@ _PLACEHOLDER = {
     "email": "[EMAIL]",
     "aadhaar": "[AADHAAR]",
     "pan": "[PAN]",
+}
+_GUARD_CODES = {
+    *(f"pii_{name}" for name in _PLACEHOLDER),
+    "instruction_like",
 }
 
 
@@ -141,11 +145,10 @@ def screen_evidence(
     required_claim = {
         "claim_id", "product", "claim_type", "incident_date", "reported_date",
         "claimed_amount", "documents_received", "claimant_statement",
-        "policy_number", "customer_id",
     }
     required_policy = {
         "product", "inception_date", "expiry_date", "sum_insured", "deductible",
-        "policy_number", "customer_id",
+        "claim_id", "policy_number",
     }
     if not required_claim.issubset(claim) or not required_policy.issubset(policy):
         return unsafe
@@ -153,10 +156,16 @@ def screen_evidence(
     product, claim_type = claim["product"], claim["claim_type"]
     if not isinstance(product, str) or not isinstance(claim_type, str):
         return unsafe
-    if (product, claim_type) not in COVER_CLAUSE or policy["product"] != product:
+    if (
+        (product, claim_type) not in COVER_CLAUSE
+        or policy["product"] != product
+        or policy["claim_id"] != claim["claim_id"]
+    ):
         return unsafe
-    for key in ("policy_number", "customer_id"):
-        if claim[key] != policy[key]:
+    if "policy_number" in claim and claim["policy_number"] != policy["policy_number"]:
+        return unsafe
+    if "customer_id" in claim or "customer_id" in policy:
+        if not claim.get("customer_id") or claim.get("customer_id") != policy.get("customer_id"):
             return unsafe
 
     if not all(_valid_date(claim[key]) for key in ("incident_date", "reported_date")):
@@ -188,6 +197,12 @@ def screen_evidence(
 
     statement = claim["claimant_statement"]
     if not isinstance(statement, str):
+        return unsafe
+    upstream_codes = claim.get("guard_codes", [])
+    if (
+        not isinstance(upstream_codes, list)
+        or any(not isinstance(code, str) or code not in _GUARD_CODES for code in upstream_codes)
+    ):
         return unsafe
     screened_statement = screen_claimant_text(statement)
 
@@ -285,7 +300,8 @@ def screen_evidence(
     }
     if "policy_version" in policy:
         policy_out["policy_version"] = policy["policy_version"]
-    return ScreenedEvidence(True, claim_out, policy_out, prior_count, screened_statement.codes)
+    codes = sorted(set(screened_statement.codes) | set(upstream_codes))
+    return ScreenedEvidence(True, claim_out, policy_out, prior_count, codes)
 
 
 def validate_output(result: dict, retrieved_clause_ids: set[str],

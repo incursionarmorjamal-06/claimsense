@@ -73,6 +73,7 @@ def test_screen_evidence_minimizes_nested_fields_and_history():
         ],
     }
     policy = {
+        "claim_id": "opaque-claim-ref",
         "policy_number": "POLICY-CANARY",
         "customer_id": "CUSTOMER-CANARY",
         "product": "HOME",
@@ -113,6 +114,7 @@ def test_generated_claims_fit_the_screened_evidence_contract():
         policy = next(
             row for row in POLICIES if row["policy_number"] == claim["policy_number"]
         )
+        policy = {**policy, "claim_id": claim["claim_id"]}
         history = [
             row for row in HISTORY
             if row["customer_id"] == claim["customer_id"]
@@ -145,6 +147,7 @@ def test_screen_evidence_fails_closed_on_unknown_nested_field():
         "items": [{"category": "furniture", "amount": 100, "contact_canary": "do-not-export"}],
     }
     policy = {
+        "claim_id": "opaque-claim-ref",
         "policy_number": "POLICY-A",
         "customer_id": "CUSTOMER-A",
         "product": "HOME",
@@ -177,6 +180,7 @@ def test_screen_evidence_refuses_unrecognized_document_code_without_echoing_it()
         "claimant_statement": "clean",
     }
     policy = {
+        "claim_id": "opaque-claim-ref",
         "policy_number": "POLICY-A",
         "customer_id": "CUSTOMER-A",
         "product": "HOME",
@@ -207,6 +211,7 @@ def test_screen_evidence_refuses_mismatched_policy_identity():
         "claimant_statement": "clean",
     }
     policy = {
+        "claim_id": "opaque-claim-ref",
         "policy_number": "POLICY-B",
         "customer_id": "CUSTOMER-A",
         "product": "HOME",
@@ -227,15 +232,63 @@ def test_screen_evidence_refuses_mismatched_policy_identity():
 @pytest.fixture
 def motor_evidence():
     claim = next(row for row in CLAIMS if row["product"] == "MOTOR" and row["claim_type"] != "theft")
-    policy = next(row for row in POLICIES if row["policy_number"] == claim["policy_number"])
+    policy = {
+        **next(row for row in POLICIES if row["policy_number"] == claim["policy_number"]),
+        "claim_id": claim["claim_id"],
+    }
     return claim.copy(), policy.copy()
 
 
-@pytest.mark.parametrize("key", ["policy_number", "customer_id"])
 @pytest.mark.parametrize("record_index", [0, 1])
-def test_screen_evidence_requires_policy_scope_on_both_records(motor_evidence, key, record_index):
-    motor_evidence[record_index].pop(key)
+def test_screen_evidence_rejects_partial_customer_identity(motor_evidence, record_index):
+    motor_evidence[record_index].pop("customer_id")
     screened = screen_evidence(*motor_evidence, [])
+    assert not screened.allowed
+    assert screened.codes == ["unsafe_evidence"]
+
+
+def test_screen_evidence_accepts_minimized_mcp_projection_and_strips_bindings(motor_evidence):
+    claim, policy = motor_evidence
+    claim.pop("policy_number")
+    claim.pop("customer_id")
+    policy.pop("customer_id")
+    claim["guard_codes"] = ["pii_phone", "instruction_like"]
+
+    screened = screen_evidence(claim, policy, [])
+
+    assert screened.allowed
+    assert {"instruction_like", "pii_phone"}.issubset(screened.codes)
+    serialized = repr((screened.claim, screened.policy))
+    assert "policy_number" not in serialized
+    assert "customer_id" not in serialized
+
+
+def test_screen_evidence_rejects_unknown_upstream_guard_code(motor_evidence):
+    claim, policy = motor_evidence
+    claim["guard_codes"] = ["untrusted"]
+
+    screened = screen_evidence(claim, policy, [])
+
+    assert not screened.allowed
+    assert screened.codes == ["unsafe_evidence"]
+
+
+def test_screen_evidence_rejects_policy_bound_to_another_claim(motor_evidence):
+    claim, policy = motor_evidence
+    policy["claim_id"] = "OTHER-CLAIM"
+
+    screened = screen_evidence(claim, policy, [])
+
+    assert not screened.allowed
+    assert screened.codes == ["unsafe_evidence"]
+
+
+def test_screen_evidence_requires_policy_number_on_policy_record(motor_evidence):
+    claim, policy = motor_evidence
+    policy.pop("policy_number")
+
+    screened = screen_evidence(claim, policy, [])
+
     assert not screened.allowed
     assert screened.codes == ["unsafe_evidence"]
 

@@ -46,7 +46,7 @@ async def list_claims():
 async def get_claim(claim_id: str):
     try:
         claim = await _mcp_read.call("get_claim", {"claim_id": claim_id})
-        policy = await _mcp_read.call("get_policy", {"policy_number": claim["policy_number"]})
+        policy = await _mcp_read.call("get_policy", {"claim_id": claim_id})
     except Exception:
         raise HTTPException(404, "claim unavailable")
     g = screen_claimant_text(claim.get("claimant_statement", ""))
@@ -54,7 +54,7 @@ async def get_claim(claim_id: str):
         **{k: claim.get(k) for k in
            ("claim_id", "product", "claim_type", "claimed_amount",
             "incident_date", "reported_date", "status")},
-        policy_number=claim["policy_number"],
+        policy_number=policy["policy_number"],
         documents_received=claim.get("documents_received", []),
         claimant_statement=g.text,
         vehicle={k: v for k, v in (claim.get("vehicle") or {}).items() if k == "age_years"},
@@ -62,7 +62,8 @@ async def get_claim(claim_id: str):
         items=[{k: v for k, v in item.items() if k in {"category", "amount"}}
                for item in claim.get("items") or []],
         trip={k: v for k, v in (claim.get("trip") or {}).items() if k == "baggage_delay_hours"},
-        policy={k: v for k, v in policy.items() if k not in {"customer_id", "policy_number"}},
+        policy={k: v for k, v in policy.items()
+                if k not in {"claim_id", "customer_id", "policy_number"}},
     )
 
 
