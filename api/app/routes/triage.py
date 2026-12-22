@@ -180,9 +180,11 @@ def _launch(g, thread_id: str, initial: dict | Command) -> None:
     task.add_done_callback(lambda _: _running.pop(thread_id, None))
 
 
-def _stream(thread_id: str, cursor: int = 0) -> StreamingResponse:
+def _stream(thread_id: str, cursor: int = 0, snapshot: dict | None = None) -> StreamingResponse:
     async def gen() -> AsyncIterator[str]:
         nonlocal cursor
+        if snapshot is not None:
+            yield _sse("snapshot", snapshot, f"{thread_id}.{cursor}")
         while True:
             async with await _journal() as db:
                 rows = await (await db.execute(
@@ -230,23 +232,42 @@ async def triage_stream(claim_id: str, request: Request, idempotency_key: str = 
 @router.get("/claims/{claim_id}/events/{thread_id}")
 async def replay(claim_id: str, thread_id: str, last_event_id: str = Header(default=""),
                  idempotency_key: str = Header(min_length=1, max_length=128)):
+    snapshot = None
     async with await _journal() as db:
         if not await (await db.execute("SELECT 1 FROM triage_starts WHERE claim_id=%s AND thread_id=%s AND request_key=%s",
                           (claim_id, thread_id, idempotency_key))).fetchone():
             raise HTTPException(404, "unknown run")
         owner, _, seq = last_event_id.partition(".")
-        cursor = int(seq) if owner == thread_id and seq.isascii() and seq.isdecimal() and len(seq) < 19 else 0
-        if cursor and not await (await db.execute("SELECT 1 FROM triage_events WHERE seq=%s AND thread_id=%s",
-                                     (cursor, thread_id))).fetchone():
-            cursor = 0
-    return _stream(thread_id, cursor)
+        cursor = int(seq) if owner == thread_id and seq.isascii() and seq.isdecimal() and len(seq) < 19 else None
+        if cursor is not None and not await (await db.execute(
+                "SELECT 1 FROM triage_events WHERE seq=%s AND thread_id=%s", (cursor, thread_id))).fetchone():
+            cursor = None
+        if cursor is None:
+            await db.execute("SELECT thread_id FROM triage_starts WHERE claim_id=%s AND thread_id=%s FOR SHARE",
+                             (claim_id, thread_id))
+            rows = await (await db.execute(
+                "SELECT seq,event,payload FROM triage_events WHERE thread_id=%s ORDER BY seq",
+                (thread_id,))).fetchall()
+            watermark = rows[-1][0] if rows else 0
+            snapshot = {
+                "thread_id": thread_id,
+                "watermark": watermark,
+                "events": [{"seq": seq, "event": event, "data": payload}
+                           for seq, event, payload in rows],
+            }
+            cursor = watermark
+    return _stream(thread_id, cursor, snapshot)
 
 
 @router.post("/approvals/{thread_id}")
 async def approve(thread_id: str, body: ApprovalIn, request: Request,
-                  idempotency_key: str = Header(min_length=1, max_length=128)):
+                  idempotency_key: str = Header(min_length=1, max_length=128),
+                  reviewer_id: str | None = Header(default=None, alias="X-Reviewer-ID")):
     reviewers = os.environ.get("SIMULATED_REVIEWER_IDS", "handler").split(",")
-    if body.reviewer not in {reviewer.strip() for reviewer in reviewers if reviewer.strip()}:
+    if reviewer_id is not None and reviewer_id != body.reviewer:
+        raise HTTPException(403, "reviewer identity mismatch")
+    reviewer = reviewer_id if reviewer_id is not None else body.reviewer
+    if reviewer not in {reviewer.strip() for reviewer in reviewers if reviewer.strip()}:
         raise HTTPException(403, "unknown reviewer")
     async with await _journal() as db:
         if not await (await db.execute("SELECT 1 FROM triage_starts WHERE thread_id=%s AND request_key=%s",
