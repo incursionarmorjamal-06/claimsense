@@ -31,21 +31,25 @@ API -> claim/thread/action-scope check -> existing graph or 03B commit path
 1. A bootstrap reviewer is provisioned from runtime-only environment
    configuration into the PostgreSQL reviewer registry. Password material is
    stored as a salted password hash, never plaintext.
-2. `POST /auth/login` verifies an enabled reviewer and issues a signed,
-   expiring bearer token. JWT secret configuration is required when app-owned
-   authentication is enabled. Pin the accepted algorithm and validate
-   expiration; token identity is not authorization by itself.
-3. On every protected request, resolve the token subject to the current
+2. `POST /auth/signup` is enabled only by explicit configuration. It creates a
+   reviewer with a salted password hash and empty claim/action scopes; it does
+   not issue a token or grant claim access. Duplicate reviewer IDs return a
+   conflict. Access must be assigned separately.
+3. `POST /auth/login` verifies an enabled reviewer and issues a signed,
+   five-minute bearer token by default. JWT secret configuration is required
+   when app-owned authentication is enabled. Pin the accepted algorithm and
+   validate expiration; token identity is not authorization by itself.
+4. On every protected request, resolve the token subject to the current
    enabled reviewer record. Database role, organization, claim scope, allowed
    action kinds and payout limit are authoritative so disablement or scope
    updates take effect without trusting client-supplied identity headers.
-4. Apply the same reviewer authorization to claim listing/detail, triage,
+5. Apply the same reviewer authorization to claim listing/detail, triage,
    replay/snapshot, cancellation, approval and any write/commit operation.
    Empty claim scope means **no access**, never unrestricted access. Resolve
    thread ownership to its claim before replay, cancel or approve. The
    approval/commit path must use the same current reviewer record, not a
    separate stale or hard-coded reviewer map.
-5. Keep simulated-header authentication only as an explicit test/development
+6. Keep simulated-header authentication only as an explicit test/development
    mode. It is off by default and cannot silently activate when production JWT
    configuration is missing.
 
@@ -53,7 +57,11 @@ The current frontend stores the bearer token in `localStorage`. This is
 proposed only for the loopback-bound capstone demo and must be documented as
 not production-ready because script execution can read it. Any externally
 exposed deployment requires a separately approved cookie/CSRF or external
-identity design.
+identity design. There is no refresh token: the token survives page refreshes
+until its five-minute server-validated expiration, after which the user signs
+in again. The `admin`/`admin123` bootstrap account is enabled only by
+`AUTH_DEFAULT_ADMIN_ENABLED=true` in the local ignored `.env`; keep it
+loopback-bound and never reuse these demo credentials.
 
 ## API and Pydantic contract boundary
 
@@ -108,7 +116,8 @@ or payout business state.
 ## Acceptance and verification
 
 1. Tests cover correct/incorrect passwords, malformed hashes, invalid/expired
-   tokens, disabled users, missing secrets and explicit simulated-auth mode.
+   tokens, disabled users, missing secrets, explicit simulated-auth mode,
+   sign-up hashing/empty scopes, duplicate sign-up and disabled sign-up.
 2. Empty claim scope returns no claims and denies claim detail, triage,
    replay/snapshot, cancellation and approval. Cross-claim and cross-thread
    attempts are refused with no writes.
@@ -119,7 +128,8 @@ or payout business state.
 4. Contract tests cover valid/invalid DTOs, extra fields, integer version types,
    OpenAPI/JSON/SSE parity, MCP receipt shape, citation scope and safe
    rejection before side effects.
-5. Browser tests cover login, expired-session/error behavior, sign-out and
+5. Browser tests cover login, sign-up without automatic login, mismatched
+   password rejection, expired-session/error behavior, sign-out and
    authorization failure without leaking token values. Document the
    localStorage limitation and keep deployment loopback-bound.
 6. Run auth/API/frontend checks plus approval and PostgreSQL integration

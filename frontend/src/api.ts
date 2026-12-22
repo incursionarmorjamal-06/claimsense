@@ -95,6 +95,7 @@ export class ApiError extends Error {
 const API = "/api";
 const TOKEN_KEY = "claimsense_access_token";
 const REVIEWER_KEY = "claimsense_reviewer_id";
+export const SESSION_EXPIRED_EVENT = "claimsense:session-expired";
 const TERMINAL_EVENTS = new Set(["done", "error", "approval_required"]);
 const MAX_ATTEMPTS = 5;
 const RETRY_DELAY_MS = 300;
@@ -191,7 +192,7 @@ function splitCursor(id: string): { owner: string; seq: number } | null {
 
 // ----------------------------- HTTP helpers -----------------------------
 
-async function readError(res: Response): Promise<ApiError> {
+async function readError(res: Response, authenticatedRequest = false): Promise<ApiError> {
   let code: string | undefined;
   let message = `request failed: ${res.status}`;
   try {
@@ -203,6 +204,10 @@ async function readError(res: Response): Promise<ApiError> {
     }
   } catch {
     // non-JSON error body; keep status-based message
+  }
+  if (authenticatedRequest && res.status === 401) {
+    clearSession();
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
   }
   return res.status === 409
     ? new ApiError(409, message, code ?? "conflict")
@@ -330,7 +335,7 @@ async function streamWithReconnect(opts: StreamOptions): Promise<StreamResult> {
       if (signal?.aborted) throw error;
       continue; // transport failure: retry or reconnect
     }
-    if (!res.ok) throw await readError(res);
+    if (!res.ok) throw await readError(res, true);
     let finished = false;
     try {
       finished = await consumeStream(res, claimId, state, onEvent);
@@ -361,6 +366,10 @@ export interface LoginResult {
   role: string;
 }
 
+export interface SignUpResult {
+  reviewer_id: string;
+}
+
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -387,6 +396,16 @@ export async function login(reviewerId: string, password: string): Promise<Login
   return result;
 }
 
+export async function signUp(reviewerId: string, password: string): Promise<SignUpResult> {
+  const r = await fetch(`${API}/auth/signup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reviewer_id: reviewerId, password }),
+  });
+  if (!r.ok) throw await readError(r);
+  return r.json() as Promise<SignUpResult>;
+}
+
 function requesterHeaders(reviewerId: string): Record<string, string> {
   const headers: Record<string, string> = { "X-Reviewer-ID": reviewerId };
   const token = getStoredToken();
@@ -396,7 +415,7 @@ function requesterHeaders(reviewerId: string): Record<string, string> {
 
 export async function listClaims(reviewerId: string): Promise<ClaimSummary[]> {
   const r = await fetch(`${API}/claims`, { headers: requesterHeaders(reviewerId) });
-  if (!r.ok) throw await readError(r);
+  if (!r.ok) throw await readError(r, true);
   return r.json();
 }
 
@@ -404,7 +423,7 @@ export async function getClaim(id: string, reviewerId: string): Promise<ClaimDet
   const r = await fetch(`${API}/claims/${encodeURIComponent(id)}`, {
     headers: requesterHeaders(reviewerId),
   });
-  if (!r.ok) throw await readError(r);
+  if (!r.ok) throw await readError(r, true);
   return r.json();
 }
 
@@ -483,5 +502,5 @@ export async function cancelRun(
       Accept: "application/json",
     },
   });
-  if (!r.ok) throw await readError(r);
+  if (!r.ok) throw await readError(r, true);
 }

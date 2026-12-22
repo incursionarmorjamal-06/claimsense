@@ -47,6 +47,16 @@ Set these required Compose values:
 The read token should use `MCP_READ_CLAIM_IDS` as a comma-separated allowlist.
 The default allowlist contains `CLM-20260001`.
 
+For the loopback-only demo, set `JWT_SECRET` to a distinct random value,
+`JWT_TTL_SECONDS=300`, `AUTH_SIGNUP_ENABLED=true`, and
+`AUTH_DEFAULT_ADMIN_ENABLED=true`. Set the bootstrap reviewer to `admin` with
+role `admin` and password `admin123` in your ignored `.env`; keep the default
+claim allowlist restricted to `CLM-20260001`. New sign-ups are stored with
+hashed passwords and receive no claim access until separately assigned. The
+bootstrap credentials are for local demonstration only: keep Compose bound to
+127.0.0.1 and never reuse them outside this demo. The checked-in `.env.example`
+keeps sign-up and default-admin provisioning disabled.
+
 The Langfuse profile is included in the demo stack. Fill every `LANGFUSE_*`
 secret in `.env` with a distinct value and use 64 hexadecimal characters for
 `LANGFUSE_ENCRYPTION_KEY`. The initial project keys must keep the `pk-lf-` and
@@ -79,7 +89,10 @@ docker compose ps
 ```
 
 Then open http://localhost:5173 for ClaimSense and http://localhost:3000 for
-Langfuse. The profile runs Langfuse web, worker, PostgreSQL, ClickHouse, Redis
+Langfuse. Sign in to ClaimSense with the local bootstrap account (`admin` /
+`admin123`), or create a reviewer account and sign in after creation. Its
+five-minute JWT survives page refreshes but expires server-side; sign in again
+after expiration. The profile runs Langfuse web, worker, PostgreSQL, ClickHouse, Redis
 and MinIO services. It is not a single container; Langfuse recommends at least
 4 CPU cores and 16 GiB RAM for its Docker Compose deployment. Its services use
 a private network, with the UI and MinIO endpoints published on loopback.
