@@ -120,7 +120,7 @@ def _canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
-def _freeze(
+def freeze_proposal(
     context: ReviewContext, result: TriageResult, citations: Sequence[ClauseHit]
 ) -> tuple[str, str, str]:
     if (result.claim_id, result.thread_id) != (context.claim_id, context.thread_id):
@@ -199,7 +199,7 @@ class ApprovalService:
                 context.run_claim_version != expected_claim_version
             ):
                 raise ReviewError("stale_claim")
-            action, frozen_result, action_hash = _freeze(context, result, citations)
+            action, frozen_result, action_hash = freeze_proposal(context, result, citations)
             existing = tx.proposal_for_run(run_id)
             if existing is not None:
                 if (existing.frozen_action, existing.frozen_result) != (action, frozen_result):

@@ -8,6 +8,7 @@ statement. Works offline via a deterministic fallback assess.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -22,6 +23,9 @@ from api.app.agent import llm, rules
 from api.app.guards.guardrails import budget_check, budgets, screen_evidence, validate_output
 from api.app.retrieval import search_clauses
 from api.app.retrieval.clauses import load_clauses
+from api.app.retrieval.embed import EMBEDDING_MODEL, EmbeddingError, configured_model
+from api.app.retrieval.service import RetrievalError, retrieve, scope_for_policy
+from api.app.retrieval.store import PostgresStore
 
 DATA_DIR = os.environ.get("DATA_DIR", "./data")
 
@@ -90,6 +94,8 @@ class AgentState(TypedDict, total=False):
     problems: list
     approval: dict
     act_payload: dict
+    action_id: str
+    delivery_state: str
     steps: int
     stop_reason: str | None
     events: list
@@ -174,6 +180,22 @@ async def retrieve_clauses_node(state: AgentState) -> AgentState:
         if hashlib.sha256(meaning).hexdigest() != version:
             state["stop_reason"] = "policy_wording_unavailable"
             return state
+    model = configured_model()
+    if model != EMBEDDING_MODEL:
+        try:
+            scope = scope_for_policy(state["policy"])
+            query = f"{claim['product']} {claim['claim_type']} coverage exclusion settlement"
+            result = await asyncio.to_thread(retrieve, scope, query, 8, store=PostgresStore(), model=model)
+        except (EmbeddingError, RetrievalError, KeyError):
+            state["stop_reason"] = "embedding_retrieval_unavailable"
+            return state
+        state["retrieved"] = [dict(clause_id=row.clause_id, title=row.title, text=row.text,
+                                  score=row.score, policy_version=row.policy_version,
+                                  content_hash=row.content_hash) for row in result.applicable_clauses]
+        state["retrieved_ids"] = {row.clause_id for row in result.applicable_clauses}
+        for hit in result.ranked_hits[:5]:
+            _emit(state, "evidence", {"clause_id": hit.clause_id, "title": hit.title, "score": hit.score})
+        return state
     query = (f"{claim['product']} {claim['claim_type']} coverage exclusion settlement "
              f"{state.get('redacted_statement', '')[:600]}")
     hits = search_clauses(query, product=claim["product"], k=8, data_dir=DATA_DIR)
@@ -248,7 +270,11 @@ async def assess(state: AgentState) -> AgentState:
                     or len(state.get("fraud_indicators", [])) >= 2
                     or not evidence["facts"]["in_policy_period"])
     budget = budgets()
-    model_config = llm.config_from_env()
+    try:
+        model_config = llm.config_from_env()
+    except ValueError:
+        state["stop_reason"] = "invalid_model_configuration"
+        return state
     offline_assessment = bypass_model or (
         model_config.provider == "offline" or not model_config.api_key
     )
@@ -403,11 +429,22 @@ def edit(state: AgentState) -> AgentState:
 
 async def act(state: AgentState, mcp_decide: McpClient) -> AgentState:
     approval = state["approval"]
-    await mcp_decide.call("record_decision", {
-        "claim_id": state["claim_id"], "claim_version": state["claim"]["claim_version"],
-        "decision": state["decision"],
-        "primary_clause": state["primary_clause"], "payout_amount": state["payout_amount"],
-        "approved_by": approval["reviewer"], "idempotency_key": state["thread_id"]})
+    approval_id = approval.get("approval_id")
+    if not isinstance(approval_id, str) or not approval_id:
+        raise RuntimeError("durable approval required")
+    receipt = await mcp_decide.call("record_decision", {
+        "claim_id": state["claim_id"], "approval_id": approval_id,
+    })
+    if not isinstance(receipt, dict) or not isinstance(receipt.get("outcome_id"), str):
+        raise RuntimeError("invalid outcome receipt")
+    action_ids = receipt.get("action_ids")
+    if not isinstance(action_ids, list) or any(not isinstance(item, str) for item in action_ids):
+        raise RuntimeError("invalid payout receipt")
+    if len(action_ids) != int(state["payout_amount"] > 0):
+        raise RuntimeError("unexpected payout receipt")
+    if action_ids:
+        state["action_id"] = action_ids[0]
+        state["delivery_state"] = "PENDING"
     state["act_payload"] = {"outcome": "recorded", "payout_amount": state["payout_amount"]}
     return state
 

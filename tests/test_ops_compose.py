@@ -200,7 +200,7 @@ def test_key_free_compose_startup_and_safe_replay():
         try:
             _compose(project, env_file, "config", "--quiet")
             _compose(project, env_file, "--profile", "observability", "config", "--quiet")
-            _compose(project, env_file, "up", "--build", "-d")
+            _compose(project, env_file, "--profile", "dispatch", "up", "--build", "-d")
             api_url = f"http://127.0.0.1:{api_port}"
             frontend_url = f"http://127.0.0.1:{frontend_port}"
             _wait_for(f"{api_url}/health", expect_json=True)
@@ -352,6 +352,72 @@ def test_key_free_compose_startup_and_safe_replay():
             ).stdout.strip()
             assert after == before
 
+            payout_key = f"compose-payout-{uuid.uuid4().hex}"
+            _, payout_triage = _request(
+                f"{api_url}/claims/{claim_id}/triage", method="POST",
+                headers={**auth_headers, "Idempotency-Key": payout_key}, body=b"",
+            )
+            payout_proposal = next(data for event, data, _ in _frames(payout_triage)
+                                   if event == "approval_required")
+            _, outcome_stream = _request(
+                f"{api_url}/approvals/{payout_proposal['thread_id']}", method="POST",
+                headers={**auth_headers, "Idempotency-Key": payout_key,
+                         "Content-Type": "application/json"},
+                body=json.dumps({
+                    "reviewer_id": "handler", "choice": "approve",
+                    "expected_claim_version": payout_proposal["claim_version"],
+                    "expected_proposal_version": payout_proposal["proposal_version"],
+                }).encode(),
+            )
+            done = [data for event, data, _ in _frames(outcome_stream) if event == "done"]
+            assert done and done[-1]["status"] == "recorded", outcome_stream
+            action_id = done[-1]["action_id"]
+            assert action_id
+            for _ in range(30):
+                _, delivery = _request(
+                    f"{frontend_url}/api/claims/{claim_id}/payouts/{action_id}", headers=auth_headers,
+                )
+                receipt = json.loads(delivery)
+                if receipt["delivery_state"] == "SUCCEEDED":
+                    break
+                time.sleep(1)
+            assert receipt["delivery_state"] == "SUCCEEDED", receipt
+            assert receipt["receipt"]
+            stream_size = _compose(
+                project, env_file, "exec", "-T", "claimsense-redis",
+                "redis-cli", "XLEN", "claimsense:payouts",
+            ).stdout.strip()
+            assert stream_size == "1"
+            _compose(project, env_file, "restart", "claimsense-redis")
+            for _ in range(20):
+                persisted = _compose(
+                    project, env_file, "exec", "-T", "claimsense-redis",
+                    "redis-cli", "XLEN", "claimsense:payouts", check=False,
+                )
+                if persisted.stdout.strip() == "1":
+                    break
+                time.sleep(1)
+            assert persisted.stdout.strip() == "1", persisted.stderr
+            duplicate = _compose(
+                project, env_file, "exec", "-T", "claimsense-redis", "redis-cli", "XADD",
+                "claimsense:payouts", "*", "action_id", action_id, "lease_epoch", "1",
+            ).stdout.strip()
+            for _ in range(20):
+                group = json.loads(_compose(
+                    project, env_file, "exec", "-T", "claimsense-redis",
+                    "redis-cli", "--json", "XINFO", "GROUPS", "claimsense:payouts",
+                ).stdout)[0]
+                if group["last-delivered-id"] == duplicate and group["pending"] == 0:
+                    break
+                time.sleep(1)
+            assert group["last-delivered-id"] == duplicate and group["pending"] == 0
+            payout_count = _compose(
+                project, env_file, "exec", "-T", "claims-mcp", "python", "-c",
+                "import sqlite3; db = sqlite3.connect('/simulator/payouts.sqlite'); "
+                "print(db.execute('SELECT COUNT(*) FROM simulated_payouts').fetchone()[0])",
+            ).stdout.strip()
+            assert payout_count == "1"
+
             failure_project = f"{project}-migration-failure"
             failure_api_port = _available_port()
             failure_frontend_port = _available_port()
@@ -417,7 +483,35 @@ def test_key_free_compose_startup_and_safe_replay():
                     check=False,
                 )
         except Exception as exc:
-            logs = _compose(project, env_file, "logs", "--no-color", check=False)
+            logs = _compose(project, env_file, "--profile", "dispatch", "logs", "--no-color", check=False)
             raise AssertionError(f"{exc}\nCompose logs:\n{logs.stdout}\n{logs.stderr}") from exc
         finally:
-            _compose(project, env_file, "down", "--volumes", "--remove-orphans", check=False)
+            _compose(project, env_file, "--profile", "dispatch", "down", "--volumes", "--remove-orphans", check=False)
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="Docker Compose is required")
+def test_production_compose_uses_separate_runtime_logins_without_seed(tmp_path):
+    names = (
+        "CLAIMSENSE_IMAGE_TAG", "API_DATABASE_URL", "DECISION_DATABASE_URL",
+        "EVIDENCE_DATABASE_URL", "POSTGRES_CA_FILE", "POLICY_DATA_DIR", "JWT_SECRET",
+        "MCP_READ_CLAIM_IDS", "MCP_READ_TOKEN", "MCP_DECIDE_TOKEN", "MCP_DOCUMENT_TOKEN",
+        "MCP_SIU_TOKEN", "MCP_PAYOUT_TOKEN", "OPENAI_API_KEY", "LLM_MODEL",
+        "EMBEDDING_MODEL", "LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY",
+        "LANGFUSE_SECRET_KEY", "REDIS_IMAGE", "REDIS_PASSWORD",
+    )
+    env_file = tmp_path / "production.env"
+    env_file.write_text("".join(f"{name}=test-{name.lower()}\n" for name in names))
+    services = json.loads(_compose(
+        "claimsense-production-config", env_file, "-f", "compose.production.yml",
+        "config", "--format", "json",
+    ).stdout)["services"]
+    assert set(services) == {"api", "claims-mcp", "dispatcher", "frontend", "redis"}
+    assert {name for name, service in services.items() if service.get("ports")} == {"frontend"}
+    assert services["frontend"]["ports"][0]["host_ip"] == "127.0.0.1"
+    api = services["api"]["environment"]
+    mcp = services["claims-mcp"]["environment"]
+    assert api["CLAIMSENSE_ENV"] == "production"
+    assert api["DATABASE_URL"] == "test-api_database_url"
+    assert mcp["DATABASE_URL"] == "test-decision_database_url"
+    assert mcp["EVIDENCE_DATABASE_URL"] == "test-evidence_database_url"
+    assert {"MIGRATION_DATABASE_URL", "AUTH_BOOTSTRAP_PASSWORD", "DATA_SEED"}.isdisjoint(api)

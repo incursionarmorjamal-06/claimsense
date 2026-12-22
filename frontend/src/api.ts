@@ -400,6 +400,17 @@ export async function listClaims(reviewerId: string): Promise<ClaimSummary[]> {
   return r.json();
 }
 
+export async function getPayoutStatus(
+  claimId: string, actionId: string, reviewerId: string, signal: AbortSignal,
+): Promise<{ delivery_state: string; receipt: string | null }> {
+  const response = await fetch(
+    `${API}/claims/${encodeURIComponent(claimId)}/payouts/${encodeURIComponent(actionId)}`,
+    { headers: requesterHeaders(reviewerId), signal },
+  );
+  if (!response.ok) throw await readError(response);
+  return response.json();
+}
+
 export async function getClaim(id: string, reviewerId: string): Promise<ClaimDetail> {
   const r = await fetch(`${API}/claims/${encodeURIComponent(id)}`, {
     headers: requesterHeaders(reviewerId),

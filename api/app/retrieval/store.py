@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Protocol
 
 from api.app.retrieval.clauses import clause_text, iter_clause_parts
-from api.app.retrieval.embed import embed_text
+from api.app.retrieval.embed import EMBEDDING_MODEL, embed_text
 from api.app.retrieval.manifest import (
     GENERAL,
     load_manifest,
@@ -45,6 +45,7 @@ class ClauseRow:
     text: str
     content_hash: str
     embedding: tuple[float, ...]
+    embedding_model: str = EMBEDDING_MODEL
 
 
 @dataclass(frozen=True)
@@ -158,7 +159,7 @@ class PostgresStore:
                     f"no published applicable wording for {scope.product}@{scope.revision}")
             gen_rev = rev[0]
             sql = """SELECT clause_id, product, revision, ordinal, title, text,
-                            content_hash, embedding::text
+                            content_hash, embedding::text, embedding_model
                      FROM policy_clauses
                      WHERE (product = %s AND revision = %s)"""
             params: list = [scope.product, scope.revision]
@@ -177,7 +178,7 @@ class PostgresStore:
             rows = [ClauseRow(
                 clause_id=r[0], product=r[1], revision=r[2], ordinal=r[3],
                 title=r[4], text=r[5], content_hash=r[6],
-                embedding=_parse_vector(r[7])) for r in cur.fetchall()]
+                embedding=_parse_vector(r[7]), embedding_model=r[8]) for r in cur.fetchall()]
         return rows
 
 

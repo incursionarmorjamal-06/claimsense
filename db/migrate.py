@@ -104,6 +104,20 @@ def _provision_runtime_logins(conn: psycopg.Connection) -> None:
         )
 
 
+def verify_applied(dsn: str) -> None:
+    """Validate the deployed schema using a read-only migration journal check."""
+    expected = [
+        (version, path.name, hashlib.sha256(path.read_text(encoding="utf-8").encode("utf-8")).hexdigest())
+        for version, path in _migrations()
+    ]
+    with psycopg.connect(dsn, connect_timeout=5) as conn:
+        installed = conn.execute(
+            "SELECT version, filename, checksum FROM schema_migrations ORDER BY version"
+        ).fetchall()
+    if installed != expected:
+        raise MigrationDriftError("Applied migrations do not match the running release")
+
+
 def migrate() -> None:
     migration_dsn = os.environ.get("MIGRATION_DATABASE_URL") or os.environ["DATABASE_URL"]
     with psycopg.connect(migration_dsn) as conn:

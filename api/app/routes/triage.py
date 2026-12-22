@@ -12,9 +12,12 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 from psycopg import AsyncConnection
+from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
 from api.app.agent.graph import McpClient, build_graph, new_thread_id
+from api.app.approval.postgres import stage_approval
+from api.app.approval.service import ReviewError
 from api.app.auth import AuthReviewer, get_current_reviewer
 from api.app.contracts import ApprovalIn, ClaimDetail, ClaimSummary, TriageResult, TriageStatus
 from api.app.guards.guardrails import screen_claimant_text
@@ -24,6 +27,7 @@ router = APIRouter()
 
 _mcp_read = McpClient()
 _running: dict[str, asyncio.Task] = {}
+_reviewing: set[str] = set()
 
 
 async def drain_runs() -> None:
@@ -258,22 +262,22 @@ async def _latest_thread_proposal_version(thread_id: str) -> int | None:
 async def _publish(thread_id: str, event: str, payload: dict) -> None:
     async with await _journal() as db:
         # Serialize sequence allocation for this run through commit.
-        await db.execute("SELECT thread_id FROM triage_starts WHERE thread_id=%s FOR UPDATE",
-                         (thread_id,))
+        await db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                         (f"triage-events:{thread_id}",))
         await db.execute("INSERT INTO triage_events (thread_id,event,payload) VALUES (%s,%s,%s)",
                          (thread_id, event, Jsonb(payload)))
 
 
-async def _execute(g, thread_id: str, initial: dict | Command) -> None:
+async def _execute(g, thread_id: str, initial: dict | Command | None) -> None:
     config = {"configurable": {"thread_id": thread_id}}
     started = time.time()
     trace = start_run_trace(thread_id, mode="interactive")
     try:
         seen = 0
-        if not isinstance(initial, Command):
+        if isinstance(initial, dict):
             await _publish(thread_id, "status", {"thread_id": thread_id, "run_id": thread_id,
                                                  "node": "start", "message": "starting"})
-        if isinstance(initial, Command):
+        else:
             snapshot = await g.aget_state(config)
             seen = len(snapshot.values.get("events", []))
         async for chunk in g.astream(initial, config, stream_mode="updates"):
@@ -331,7 +335,7 @@ async def _execute(g, thread_id: str, initial: dict | Command) -> None:
         await _publish(thread_id, "error", {"thread_id": thread_id, "message": "triage cancelled"})
 
 
-def _launch(g, thread_id: str, initial: dict | Command) -> None:
+def _launch(g, thread_id: str, initial: dict | Command | None) -> None:
     task = asyncio.create_task(_execute(g, thread_id, initial))
     _running[thread_id] = task
     task.add_done_callback(lambda _: _running.pop(thread_id, None))
@@ -417,6 +421,21 @@ async def triage_stream(claim_id: str, request: Request, idempotency_key: str = 
     return _stream(thread_id)
 
 
+@router.get("/claims/{claim_id}/payouts/{action_id}")
+async def payout_status(claim_id: str, action_id: str, request: Request):
+    reviewer = await get_current_reviewer(request)
+    _require_claim_access(reviewer, claim_id)
+    async with await _journal() as db:
+        row = await (await db.execute(
+            """SELECT p.delivery_state, p.receipt FROM payout_outbox p
+               JOIN outcomes o USING (action_id) WHERE o.claim_id=%s AND p.action_id=%s""",
+            (claim_id, action_id),
+        )).fetchone()
+    if row is None:
+        raise HTTPException(404, "payout unavailable")
+    return {"action_id": action_id, "delivery_state": row[0], "receipt": row[1]}
+
+
 @router.get("/claims/{claim_id}/events")
 @router.get("/claims/{claim_id}/events/{thread_id}")
 async def replay(claim_id: str, thread_id: str | None = None,
@@ -449,8 +468,8 @@ async def replay(claim_id: str, thread_id: str | None = None,
                 "SELECT 1 FROM triage_events WHERE seq=%s AND thread_id=%s", (cursor, thread_id))).fetchone():
             cursor = None
         if cursor is None:
-            await db.execute("SELECT thread_id FROM triage_starts WHERE claim_id=%s AND thread_id=%s FOR SHARE",
-                             (claim_id, thread_id))
+            await db.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s, 0))",
+                             (f"triage-events:{thread_id}",))
             rows = await (await db.execute(
                 "SELECT seq,event,payload FROM triage_events WHERE thread_id=%s ORDER BY seq",
                 (thread_id,))).fetchall()
@@ -478,6 +497,8 @@ async def cancel_run(run_id: str, request: Request,
         raise HTTPException(404, "unknown run")
     claim_id = row[0]
     _require_claim_access(reviewer, claim_id)
+    if run_id in _reviewing:
+        raise HTTPException(409, "review already processing")
     task = _running.pop(run_id, None)
     if task is not None and not task.done():
         task.cancel()
@@ -524,6 +545,21 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
     g = request.app.state.graph
     config = {"configurable": {"thread_id": thread_id}}
     snap = await g.aget_state(config)
+    if thread_id in _reviewing:
+        raise HTTPException(409, "review already processing")
+    if snap and snap.next in ((), ("act",)):
+        recorded = snap.values.get("approval") or {}
+        if (
+            body.choice == "approve" and recorded.get("approval_id")
+            and recorded.get("reviewer") == reviewer.reviewer_id
+            and recorded.get("note", "") == body.note
+            and body.payout_override is None
+            and recorded.get("claim_version") == body.expected_claim_version
+            and recorded.get("proposal_version") == body.expected_proposal_version
+        ):
+            if snap.next == ("act",) and thread_id not in _running:
+                _launch(g, thread_id, None)
+            return _stream(thread_id)
     if (thread_id in _running or not snap or snap.next != ("approval_gate",)
             or not any(task.interrupts for task in snap.tasks)):
         raise HTTPException(409, "review the current proposal")
@@ -587,13 +623,34 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
     if cursor_row is None:
         raise HTTPException(500, "event cursor unavailable")
     cursor = cursor_row[0]
-    if thread_id in _running:
+    if thread_id in _running or thread_id in _reviewing:
         raise HTTPException(409, "review already processing")
-    resume = {
+    resume: dict[str, object] = {
         "approve": body.choice != "reject",
         "reviewer": body.reviewer_id,
         "note": body.note,
         "payout_override": body.payout_override if body.choice == "edit" else None,
+        "claim_version": current_claim_version,
+        "proposal_version": proposal_version,
     }
+    if body.choice == "approve":
+        screened_note = screen_claimant_text(body.note)
+        if not screened_note.allowed or screened_note.codes:
+            raise HTTPException(422, "unsafe approval note")
+        result = _result_from_state(
+            snap.values, thread_id, created_at.timestamp(),
+            claim_version=current_claim_version, proposal_version=proposal_version,
+        )
+        _reviewing.add(thread_id)
+        try:
+            resume["approval_id"] = await asyncio.to_thread(
+                stage_approval, os.environ["DATABASE_URL"], result, checkpoint_id,
+                current_fingerprint, reviewer.reviewer_id, reviewer.organization,
+                int(os.environ.get("APPROVAL_TTL_SECONDS", "300")),
+            )
+        except (ReviewError, UniqueViolation):
+            raise HTTPException(409, "review the current proposal") from None
+        finally:
+            _reviewing.discard(thread_id)
     _launch(request.app.state.graph, thread_id, Command(resume=resume))
     return _stream(thread_id, cursor)

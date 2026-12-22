@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from api.app.contracts import ClauseHit
-from api.app.retrieval.embed import embed_text
+from api.app.retrieval.embed import EMBEDDING_DIMS, EMBEDDING_MODEL, EmbeddingError, embed_batch
 
 if TYPE_CHECKING:
     from api.app.retrieval.store import ClauseRow, ClauseStore
@@ -85,7 +85,8 @@ def _to_hit(row: "ClauseRow", score: float) -> ClauseHit:
 def retrieve(scope: RetrievalScope, query: str, k: int = 5, *,
              store: "ClauseStore | None" = None,
              data_dir: str | Path | None = None,
-             manifest_path: str | Path | None = None) -> RetrievalResult:
+             manifest_path: str | Path | None = None,
+             model: str = EMBEDDING_MODEL) -> RetrievalResult:
     """Return the applicable clause map plus ranked hits for ``query``."""
     if store is None:
         from api.app.retrieval.store import default_store
@@ -95,14 +96,16 @@ def retrieve(scope: RetrievalScope, query: str, k: int = 5, *,
         raise NoApplicableClausesError(
             f"revision {scope.product}@{scope.revision} resolved but has no clauses")
 
-    q_vec = embed_text(query)
+    if any(r.embedding_model != model or len(r.embedding) != EMBEDDING_DIMS for r in rows):
+        raise EmbeddingError("embedding_index_model_mismatch")
+    q_vec = embed_batch([query], model)[0]
     scored = sorted(
         ((_cosine(q_vec, r.embedding), r) for r in rows),
         key=lambda sr: (-sr[0], sr[1].clause_id, sr[1].product))
     applicable = [_to_record(r, s) for s, r in scored]
     ranked = [_to_hit(r, s) for s, r in scored[:k]]
     return RetrievalResult(scope=scope, applicable_clauses=applicable,
-                           ranked_hits=ranked)
+                           ranked_hits=ranked, embedding_model=model)
 
 
 def scope_for_policy(policy: dict) -> RetrievalScope:

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ClaimDetail, ClaimSummary, ReplaySnapshot, StreamEvent, TriageResult } from "./api";
 import {
-  ApiError, cancelRun, clearSession, getClaim, getStoredReviewer, getStoredToken,
+  ApiError, cancelRun, clearSession, getClaim, getPayoutStatus, getStoredReviewer, getStoredToken,
   login as apiLogin, listClaims, startTriage, streamClaimEvents, submitApproval,
 } from "./api";
 
@@ -49,6 +49,7 @@ export default function App() {
   const [result, setResult] = useState<TriageResult | null>(null);
   const [approval, setApproval] = useState<ApprovalState | null>(null);
   const [deliveryState, setDeliveryState] = useState<string | null>(null);
+  const [payoutReceipt, setPayoutReceipt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [editAmount, setEditAmount] = useState("");
@@ -69,6 +70,34 @@ export default function App() {
       listClaims(reviewerId).then(setClaims).catch((e) => setError(String(e)));
     }
   }, [reviewerId]);
+
+  const payoutActionId = result?.action_id;
+  const payoutClaimId = result?.claim_id;
+  useEffect(() => {
+    setPayoutReceipt(null);
+    if (!payoutActionId || !payoutClaimId || !reviewerId) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const payout = await getPayoutStatus(
+          payoutClaimId, payoutActionId, reviewerId, controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        setDeliveryState(payout.delivery_state);
+        setPayoutReceipt(payout.receipt);
+        if (payout.delivery_state === "SUCCEEDED" || payout.delivery_state === "FAILED") return;
+      } catch (error) {
+        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) return;
+      }
+      if (!controller.signal.aborted) timer = setTimeout(refresh, 2000);
+    };
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [payoutActionId, payoutClaimId, reviewerId]);
 
   const push = useCallback((kind: string, text: string) =>
     setLog((l) => [...l.slice(-300), { kind, text }]), []);
@@ -547,10 +576,10 @@ export default function App() {
                 ) : null}
                 {result.rationale && <p>{result.rationale}</p>}
                 <p className="muted">
-                  {result.status === "recorded" || deliveryState
-                    ? `Decision recorded · delivery ${String(deliveryState ?? "pending").toLowerCase()}`
-                    : result.status}
+                  {result.status === "recorded" ? "Decision recorded" : result.status}
+                  {payoutActionId && ` · simulated payout ${(deliveryState ?? "pending").toLowerCase()}`}
                   {" · "}{usageLine(result)}
+                  {payoutReceipt && ` · receipt ${payoutReceipt}`}
                 </p>
               </section>
             )}

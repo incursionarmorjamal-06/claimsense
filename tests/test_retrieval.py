@@ -292,3 +292,35 @@ class TestPostgresStore:
         assert result.ranked_hits[0].clause_id == "MOTOR-2.1"
         assert result.ranked_hits[0].policy_version == rev
         assert len(result.ranked_hits[0].content_hash) == 64
+
+
+def test_openai_embedding_request_keeps_index_order_and_validates_dimensions(monkeypatch):
+    import httpx
+
+    from api.app.retrieval import embed
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-provider-key")
+    monkeypatch.setenv("EMBEDDING_MODEL", "text-embedding-3-small")
+    monkeypatch.setenv("EMBEDDING_BASE_URL", "https://embedding.example/v1")
+    model = embed.configured_model()
+    dims = embed.EMBEDDING_DIMS
+    response_rows = [
+        {"index": 1, "embedding": [0, 7] + [0] * (dims - 2)},
+        {"index": 0, "embedding": [9] + [0] * (dims - 1)},
+    ]
+
+    def post(url, *, headers, json, timeout):
+        assert url == "https://embedding.example/v1/embeddings"
+        assert headers == {"Authorization": "Bearer test-provider-key"}
+        assert json == {"model": model, "input": ["one clause", "another clause"],
+                        "dimensions": dims, "encoding_format": "float"}
+        assert timeout > 0
+        return httpx.Response(200, json={"data": response_rows}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(embed.httpx, "post", post)
+    assert [vec[:2] for vec in embed.embed_batch(["one clause", "another clause"], model)] == [
+        [1, 0], [0, 1],
+    ]
+    response_rows[0]["embedding"] = [1, 0]
+    with pytest.raises(embed.EmbeddingError, match="embedding_provider_failed"):
+        embed.embed_batch(["one clause", "another clause"], model)

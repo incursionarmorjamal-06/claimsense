@@ -57,17 +57,16 @@ ASSESSMENT_JSON_SCHEMA = {
     ],
     "properties": {
         "decision": {"type": "string", "enum": sorted(DECISIONS)},
-        "primary_clause": {"type": "string", "minLength": 1},
+        "primary_clause": {"type": "string"},
         "cited_clauses": {
-            "type": "array", "items": {"type": "string"}, "uniqueItems": True,
+            "type": "array", "items": {"type": "string"},
         },
         "missing_documents": {
-            "type": "array", "items": {"type": "string"}, "uniqueItems": True,
+            "type": "array", "items": {"type": "string"},
         },
         "fraud_indicators": {
             "type": "array",
             "items": {"type": "string", "enum": ["a", "b", "c"]},
-            "uniqueItems": True,
         },
         "exclusion_evidence": {
             "anyOf": [
@@ -84,7 +83,7 @@ ASSESSMENT_JSON_SCHEMA = {
                 {"type": "null"},
             ],
         },
-        "rationale": {"type": "string", "minLength": 1, "maxLength": 1000},
+        "rationale": {"type": "string"},
     },
 }
 
@@ -183,7 +182,6 @@ class OpenAICompatibleProvider:
             "model": request.model,
             "messages": request.messages,
             "response_format": {"type": "json_schema", "json_schema": ASSESS_SCHEMA},
-            "temperature": 0,
             "max_completion_tokens": request.max_completion_tokens,
         }
         headers = {"Content-Type": "application/json"}
@@ -211,12 +209,30 @@ def live_enabled() -> bool:
 
 
 def config_from_env() -> ModelConfig:
+    model = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    provider = os.environ.get("LLM_PROVIDER", "auto")
+    if provider not in {"auto", "offline", "openai-compatible"}:
+        raise ValueError("invalid LLM_PROVIDER")
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if provider == "openai-compatible" and not key:
+        raise ValueError("OPENAI_API_KEY is required for openai-compatible mode")
+    prices = None
+    input_price = os.environ.get("LLM_INPUT_USD_PER_1M", "")
+    output_price = os.environ.get("LLM_OUTPUT_USD_PER_1M", "")
+    if input_price or output_price:
+        rates = (float(input_price), float(output_price))
+        if not all(math.isfinite(rate) and rate >= 0 for rate in rates):
+            raise ValueError("invalid model pricing")
+        prices = {model: rates}
     return ModelConfig(
-        provider=os.environ.get("LLM_PROVIDER", "auto"),
-        model=os.environ.get("LLM_MODEL", "gpt-4o-mini"),
-        base_url=os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1"),
-        api_key=os.environ.get("OPENAI_API_KEY", ""),
-        price_table_revision=os.environ.get("LLM_PRICE_TABLE_REVISION", PRICE_TABLE_REVISION),
+        provider=provider,
+        model=model,
+        base_url=os.environ.get("LLM_BASE_URL") or "https://api.openai.com/v1",
+        api_key=key,
+        price_table_revision=os.environ.get("LLM_PRICE_TABLE_REVISION") or (
+            f"env:{model}" if prices is not None else PRICE_TABLE_REVISION
+        ),
+        prices=prices,
     )
 
 

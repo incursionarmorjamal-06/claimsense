@@ -47,12 +47,15 @@ describe("App", () => {
     localStorage.setItem("claimsense_reviewer_id", "reviewer-1");
   });
 
-  it("runs the approval journey and shows recorded decision with pending delivery", async () => {
+  it("runs the approval journey and shows the simulated payout receipt", async () => {
     const triage = new FakeStream();
     const approve = new FakeStream();
     const { calls } = mockFetch(baseRoutes((url, init) => {
       if (url === "/api/claims/C1/triage" && init?.method === "POST") return sseResponse(triage);
       if (url === "/api/approvals/t1" && init?.method === "POST") return sseResponse(approve);
+      if (url === "/api/claims/C1/payouts/a1") {
+        return jsonResponse({ delivery_state: "SUCCEEDED", receipt: "simulated-receipt-1" });
+      }
       return undefined;
     }));
     const user = userEvent.setup();
@@ -82,9 +85,9 @@ describe("App", () => {
 
     approve.push(doneFrame(4));
     approve.close();
-    expect(await screen.findByText(/Decision recorded · delivery pending/)).toBeInTheDocument();
+    expect(await screen.findByText(/Decision recorded · simulated payout succeeded/)).toBeInTheDocument();
     expect(screen.getByText(/Usage: 120 tokens/)).toBeInTheDocument();
-    // Delivery state is separate from the recorded decision.
+    expect(screen.getByText(/receipt simulated-receipt-1/)).toBeInTheDocument();
     expect(screen.queryByText("Approval required")).not.toBeInTheDocument();
   });
 

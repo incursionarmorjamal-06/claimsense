@@ -154,6 +154,11 @@ Other useful references:
 - [docs/redteam.md](docs/redteam.md) — red-team findings
 - [mcp_server/README.md](mcp_server/README.md) — MCP service and dispatcher
 
+## Acknowledgments
+
+Thank you to Ahmed Jamal, Soundararajan Mani, Praveen Potdar, Tamil Selvam,
+Mahesh, and Swagat.
+
 ## License
 
 ClaimSense is released under the [MIT License](LICENSE).

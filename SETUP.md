@@ -225,17 +225,47 @@ uv run --locked pytest tests/test_ops_compose.py -q
 The smoke test checks Compose configuration with the observability profile but
 does not start Langfuse, avoiding its full memory footprint in ordinary CI.
 
-## 7. Run the payout dispatcher
+## 7. Rehearse the final demo
 
-The dispatcher is intentionally separate from API and MCP processes:
+For a live provider run, add these values to the ignored local `.env` or
+inject them through the deployment's secret store.
 
-```bash
-docker compose --profile dispatch run --rm dispatcher
+```dotenv
+OPENAI_API_KEY=
+LLM_PROVIDER=openai-compatible
+LLM_MODEL=gpt-4o-mini
+EMBEDDING_MODEL=text-embedding-3-small
+LANGFUSE_ENABLED=true
+MCP_READ_CLAIM_IDS=CLM-20260004
+AUTH_BOOTSTRAP_CLAIM_IDS=CLM-20260004
+AUTH_BOOTSTRAP_PAYOUT_LIMIT=1000000
 ```
 
-It claims due payout intents, calls the MCP payout tool and reconciles unknown
-delivery results. Keep it stopped while investigating delivery anomalies.
-`SUCCEEDED` is the only state that confirms delivery.
+Fill the OpenAI key locally. With the default seed and claim count,
+`CLM-20260004` is the clean synthetic case for rehearsing the live model.
+The key-free Compose smoke test uses `CLM-20260003`. When selecting another chat model, use one that supports strict
+structured outputs on Chat Completions. Unless the selected model has
+bundled pricing, set both `LLM_INPUT_USD_PER_1M` and
+`LLM_OUTPUT_USD_PER_1M` from your provider's rates so the budget check can
+reserve the cost of a call. The chat cost shown in the UI covers assessment.
+Embedding calls are billed separately.
+
+The embedding model must support a 256-dimensional float response. Bootstrap
+indexes the policy wording with that model, and the API uses the same model
+for queries. A model change requires rerunning bootstrap before serving
+queries. Runtime embedding requests use the product and claim type plus fixed
+retrieval terms. Claimant statements are excluded from embedding requests.
+
+```bash
+docker compose --profile dispatch --profile observability up --build -d
+docker compose --profile dispatch --profile observability ps
+```
+
+Sign in, triage the synthetic claim and approve the proposal. The decision
+is recorded first. Watch the payout status until it reads `SUCCEEDED` and
+shows a simulator receipt. Then confirm the triage trace in Langfuse. For a
+key-free rehearsal set `LLM_PROVIDER=offline`,
+`EMBEDDING_MODEL=hash-embedding-v1`, and leave the key blank.
 
 ## 8. Troubleshooting
 
