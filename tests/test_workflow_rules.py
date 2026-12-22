@@ -154,9 +154,12 @@ def test_motor_settlement_rounds_exact_half_rupee():
 def run_graph(monkeypatch, input_claim, clause_ids):
     async def read(self, tool, args):
         if tool == "get_claim":
-            return {"policy_number": "P1", **input_claim}
+            return {
+                "claim_id": args["claim_id"], "policy_number": "P1",
+                "claimed_amount": 13000, "claimant_statement": "", **input_claim,
+            }
         if tool == "get_policy":
-            return policy()
+            return policy(policy_number="P1", customer_id="C1", product=input_claim["product"])
         assert tool == "get_claim_history"
         return []
 

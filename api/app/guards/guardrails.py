@@ -5,9 +5,15 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import date
+from math import isfinite
 from typing import Any
 
-from api.app.agent.rules import COVER_CLAUSE, REQUIRED_DOCS
+from api.app.agent.rules import (
+    COVER_CLAUSE,
+    REQUIRED_DOCS,
+    baggage_delay_hours,
+    prior_claim_window_start,
+)
 from api.app.contracts import GuardResult
 
 _CLAIM_FIELDS = {
@@ -110,7 +116,12 @@ def _safe_version(value: object) -> bool:
 
 
 def _nonnegative_number(value: object) -> bool:
-    return type(value) in (int, float) and value >= 0 and value != float("inf")
+    if type(value) not in (int, float):
+        return False
+    try:
+        return isfinite(value) and value >= 0
+    except OverflowError:
+        return False
 
 
 def screen_evidence(claim: dict, policy: dict, history: list[dict]) -> ScreenedEvidence:
@@ -126,9 +137,11 @@ def screen_evidence(claim: dict, policy: dict, history: list[dict]) -> ScreenedE
     required_claim = {
         "claim_id", "product", "claim_type", "incident_date", "reported_date",
         "claimed_amount", "documents_received", "claimant_statement",
+        "policy_number", "customer_id",
     }
     required_policy = {
         "product", "inception_date", "expiry_date", "sum_insured", "deductible",
+        "policy_number", "customer_id",
     }
     if not required_claim.issubset(claim) or not required_policy.issubset(policy):
         return unsafe
@@ -139,7 +152,7 @@ def screen_evidence(claim: dict, policy: dict, history: list[dict]) -> ScreenedE
     if (product, claim_type) not in COVER_CLAUSE or policy["product"] != product:
         return unsafe
     for key in ("policy_number", "customer_id"):
-        if key in claim and key in policy and claim[key] != policy[key]:
+        if claim[key] != policy[key]:
             return unsafe
 
     if not all(_valid_date(claim[key]) for key in ("incident_date", "reported_date")):
@@ -175,14 +188,16 @@ def screen_evidence(claim: dict, policy: dict, history: list[dict]) -> ScreenedE
     screened_statement = screen_claimant_text(statement)
 
     vehicle = claim.get("vehicle")
+    age = None
     if vehicle is not None:
         if not isinstance(vehicle, dict) or not set(vehicle).issubset(
             {"make_model", "registration", "age_years"}
         ):
             return unsafe
         age = vehicle.get("age_years")
-        if age is not None and not _nonnegative_number(age):
-            return unsafe
+    needs_vehicle_age = product == "MOTOR" and claim_type != "theft"
+    if (age is not None or needs_vehicle_age) and not _nonnegative_number(age):
+        return unsafe
 
     estimate = claim.get("estimate")
     if estimate is not None:
@@ -215,22 +230,18 @@ def screen_evidence(claim: dict, policy: dict, history: list[dict]) -> ScreenedE
         if ("destination" in trip and not isinstance(trip["destination"], str)):
             return unsafe
         delay = trip.get("baggage_delay_hours")
-        if delay is not None and not _nonnegative_number(delay):
+        if delay is not None and type(delay) not in (int, float, str):
             return unsafe
 
-    try:
-        incident = date.fromisoformat(claim["incident_date"])
-        window_start = incident.replace(year=incident.year - 1)
-    except ValueError:
-        window_start = incident.replace(year=incident.year - 1, day=28)
+    incident = date.fromisoformat(claim["incident_date"])
+    window_start = prior_claim_window_start(incident)
     customer_id = claim.get("customer_id")
     prior_count = 0
     for record in history:
         if not isinstance(record, dict) or not set(record).issubset(_HISTORY_FIELDS):
             return unsafe
         if ("date" not in record or not _valid_date(record["date"])
-                or (record.get("customer_id") is not None
-                    and record["customer_id"] != customer_id)):
+                or record.get("customer_id") != customer_id):
             return unsafe
         previous_date = date.fromisoformat(record["date"])
         if previous_date >= incident:
@@ -248,15 +259,14 @@ def screen_evidence(claim: dict, policy: dict, history: list[dict]) -> ScreenedE
         claim_out["claim_version"] = claim["claim_version"]
     claim_out["documents_received"] = sorted(set(documents))
     claim_out["claimant_statement"] = screened_statement.text
-    claim_out["vehicle"] = {"age_years": vehicle.get("age_years")} if vehicle else {}
+    claim_out["vehicle"] = {"age_years": age} if age is not None else {}
     claim_out["estimate"] = dict(estimate or {})
     claim_out["items"] = [
         {"category": item["category"], "amount": item["amount"]} for item in items
     ]
-    claim_out["trip"] = (
-        {"baggage_delay_hours": trip["baggage_delay_hours"]}
-        if trip and "baggage_delay_hours" in trip else {}
-    )
+    # Unknown duration follows the existing NEEDS_INFO path without retaining raw text.
+    hours = baggage_delay_hours(claim)
+    claim_out["trip"] = {"baggage_delay_hours": hours} if hours is not None else {}
     policy_out = {
         key: policy[key] for key in (
             "product", "inception_date", "expiry_date", "sum_insured", "deductible",

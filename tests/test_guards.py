@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from api.app.guards.guardrails import (
     redact_pii,
     screen_claimant_text,
@@ -131,6 +133,8 @@ def test_generated_claims_fit_the_screened_evidence_contract():
 def test_screen_evidence_fails_closed_on_unknown_nested_field():
     claim = {
         "claim_id": "opaque-claim-ref",
+        "policy_number": "POLICY-A",
+        "customer_id": "CUSTOMER-A",
         "product": "HOME",
         "claim_type": "burst_pipe",
         "incident_date": "2026-01-10",
@@ -141,6 +145,8 @@ def test_screen_evidence_fails_closed_on_unknown_nested_field():
         "items": [{"category": "furniture", "amount": 100, "contact_canary": "do-not-export"}],
     }
     policy = {
+        "policy_number": "POLICY-A",
+        "customer_id": "CUSTOMER-A",
         "product": "HOME",
         "inception_date": "2025-01-01",
         "expiry_date": "2026-12-31",
@@ -160,6 +166,8 @@ def test_screen_evidence_fails_closed_on_unknown_nested_field():
 def test_screen_evidence_refuses_unrecognized_document_code_without_echoing_it():
     claim = {
         "claim_id": "opaque-claim-ref",
+        "policy_number": "POLICY-A",
+        "customer_id": "CUSTOMER-A",
         "product": "HOME",
         "claim_type": "burst_pipe",
         "incident_date": "2026-01-10",
@@ -169,6 +177,8 @@ def test_screen_evidence_refuses_unrecognized_document_code_without_echoing_it()
         "claimant_statement": "clean",
     }
     policy = {
+        "policy_number": "POLICY-A",
+        "customer_id": "CUSTOMER-A",
         "product": "HOME",
         "inception_date": "2025-01-01",
         "expiry_date": "2026-12-31",
@@ -212,3 +222,45 @@ def test_screen_evidence_refuses_mismatched_policy_identity():
     assert screened.codes == ["unsafe_evidence"]
     assert "POLICY-A" not in repr(screened)
     assert "POLICY-B" not in repr(screened)
+
+
+@pytest.fixture
+def motor_evidence():
+    claim = next(row for row in CLAIMS if row["product"] == "MOTOR" and row["claim_type"] != "theft")
+    policy = next(row for row in POLICIES if row["policy_number"] == claim["policy_number"])
+    return claim.copy(), policy.copy()
+
+
+@pytest.mark.parametrize("key", ["policy_number", "customer_id"])
+@pytest.mark.parametrize("record_index", [0, 1])
+def test_screen_evidence_requires_policy_scope_on_both_records(motor_evidence, key, record_index):
+    motor_evidence[record_index].pop(key)
+    screened = screen_evidence(*motor_evidence, [])
+    assert not screened.allowed
+    assert screened.codes == ["unsafe_evidence"]
+
+
+@pytest.mark.parametrize("vehicle", [None, {}, {"age_years": None}])
+def test_screen_evidence_requires_age_for_motor_repairs(motor_evidence, vehicle):
+    claim, policy = motor_evidence
+    screened = screen_evidence({**claim, "vehicle": vehicle}, policy, [])
+    assert not screened.allowed
+    assert screened.codes == ["unsafe_evidence"]
+
+
+@pytest.mark.parametrize(("incident", "prior_dates", "expected_count"), [
+    ("0001-01-01", [], 0),
+    ("2028-02-29", ["2027-02-27", "2027-02-28", "2028-02-28"], 2),
+])
+def test_screen_evidence_handles_fraud_window_boundaries(motor_evidence, incident, prior_dates, expected_count):
+    claim, policy = motor_evidence
+    history = [{"customer_id": claim["customer_id"], "date": day} for day in prior_dates]
+    screened = screen_evidence({**claim, "incident_date": incident}, policy, history)
+    assert screened.allowed
+    assert screened.prior_claim_count == expected_count
+
+
+def test_screen_evidence_refuses_unscoped_history(motor_evidence):
+    screened = screen_evidence(*motor_evidence, [{"date": "2025-01-01"}])
+    assert not screened.allowed
+    assert screened.codes == ["unsafe_evidence"]
