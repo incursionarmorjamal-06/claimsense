@@ -20,7 +20,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from api.app.agent import llm, rules
-from api.app.guards.guardrails import budget_check, screen_claimant_text, validate_output
+from api.app.guards.guardrails import budget_check, screen_evidence, validate_output
 from api.app.retrieval import search_clauses
 from api.app.retrieval.clauses import load_clauses
 
@@ -103,49 +103,34 @@ def _emit(state: AgentState, event: str, data: dict) -> None:
 # ----------------------------- nodes -----------------------------
 
 async def load_claim(state: AgentState, mcp: McpClient) -> AgentState:
+    state["history"] = []
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "load_claim", "message": "loading claim"})
     scope = {"claim_id": state["claim_id"]}
     claim = await mcp.call("get_claim", scope)
     policy = await mcp.call("get_policy", scope)
     history = await mcp.call("get_claim_history", scope)
-    if isinstance(history, list):
-        prior_claim_count = rules.count_recent_claims(
-            claim["incident_date"], (row["date"] for row in history)
-        )
-    else:
-        prior_claim_count = history.get("prior_claim_count") if isinstance(history, dict) else None
-    if type(prior_claim_count) is not int or prior_claim_count < 0:
-        raise ValueError("invalid_prior_claim_count")
-    raw_claim = claim
-    evidence_size = len(json.dumps(claim))
-    screened = screen_claimant_text(claim.get("claimant_statement", ""))
-    claim = {key: value for key, value in claim.items() if key not in {"customer_id", "policy_number", "vehicle", "items", "trip", "claimant_statement"}}
-    claim["claimant_statement"] = screened.text
-    vehicle = raw_claim.get("vehicle") or {}
-    claim["vehicle"] = {"age_years": vehicle.get("age_years")}
-    claim["items"] = [{k: item[k] for k in ("category", "amount") if k in item}
-                      for item in raw_claim.get("items") or []]
-    claim["trip"] = {k: v for k, v in (raw_claim.get("trip") or {}).items()
-                     if k == "baggage_delay_hours"}
-    policy = {k: v for k, v in policy.items() if k not in {"customer_id", "policy_number"}}
-    state.update(claim=claim, policy=policy, history=[], prior_claim_count=prior_claim_count,
-                 guard_codes=screened.codes)
-    ok, why = budget_check(state["steps"], state.get("cost_usd", 0.0),
-                           evidence_size)
+    screened = screen_evidence(claim, policy, history)
+    if not screened.allowed:
+        state.update(stop_reason=screened.codes[0], guard_codes=screened.codes)
+        return state
+
+    ok, why = budget_check(state["steps"], state.get("cost_usd") or 0.0, len(json.dumps(claim)))
     if not ok:
         state["stop_reason"] = why
+        return state
+    state.update(claim=screened.claim, policy=screened.policy,
+                 prior_claim_count=screened.prior_claim_count, guard_codes=screened.codes)
     return state
 
 
 async def screen_input(state: AgentState) -> AgentState:
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "screen_input", "message": "screening claimant statement"})
-    g = screen_claimant_text(state["claim"].get("claimant_statement", ""))
-    state["guard_codes"] = list(dict.fromkeys(state.get("guard_codes", []) + g.codes))
-    state["redacted_statement"] = g.text
-    state["statement_chars"] = len(g.text)
-    for code in state["guard_codes"]:
+    statement = state["claim"]["claimant_statement"]
+    state["redacted_statement"] = statement
+    state["statement_chars"] = len(statement)
+    for code in state.get("guard_codes", []):
         _emit(state, "guard", {"code": code, "detail": "claimant statement screening"})
     return state
 
@@ -294,12 +279,13 @@ async def assess(state: AgentState) -> AgentState:
     ruled = rules.evaluate_claim(
         state["claim"],
         state["policy"],
-        state["history"],
+        state.get("history"),
         assessed_denial=(
             out.get("primary_clause")
             if out.get("decision") == "NOT_COVERED" else None
         ),
         scoped_history=True,
+        prior_claim_count=state.get("prior_claim_count"),
     )
     decision = ruled["decision"]
     primary = ruled["primary_clause"]

@@ -54,7 +54,7 @@ def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
     claim_id = next(row["claim_id"] for row in truth if row["decision"] == "COVERED"
                     and row["payout_amount"] > 0)
     claim = next(row for row in claims if row["claim_id"] == claim_id)
-    claim["claim_version"] = "test-version"
+    claim["claim_version"] = "a" * 64
     commits = []
 
     async def tools(self, name, args=None):

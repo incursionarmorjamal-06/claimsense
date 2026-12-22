@@ -38,6 +38,15 @@ def _d(s: str) -> date:
     return date.fromisoformat(s[:10])
 
 
+def prior_claim_window_start(incident: date) -> date:
+    if incident.year == date.min.year:
+        return date.min
+    try:
+        return incident.replace(year=incident.year - 1)
+    except ValueError:
+        return incident.replace(year=incident.year - 1, day=28)
+
+
 def count_recent_claims(incident_date: str, dates: Iterable[str]) -> int:
     incident = _d(incident_date)
     try:
@@ -48,8 +57,8 @@ def count_recent_claims(incident_date: str, dates: Iterable[str]) -> int:
 
 
 def fraud_indicators(
-    claim: dict, policy: dict, history: list[dict], *, scoped_history: bool = False,
-    prior_claim_count: int | None = None,
+    claim: dict, policy: dict, history: list[dict] | None = None, *,
+    scoped_history: bool = False, prior_claim_count: int | None = None,
 ) -> list[str]:
     """GEN-3.1 indicators a/b/c. Two or more -> REFER_SIU."""
     ind = []
@@ -80,11 +89,13 @@ def missing_documents(claim: dict) -> list[str]:
     return [d for d in required if d not in have]
 
 
-def evaluate_claim(claim: dict, policy: dict, history: list[dict],
+def evaluate_claim(claim: dict, policy: dict, history: list[dict] | None = None,
                    assessed_denial: str | None = None,
-                   *, scoped_history: bool = False) -> dict:
+                   *, scoped_history: bool = False, prior_claim_count: int | None = None) -> dict:
     """Apply GEN-2.2 precedence to deterministic facts and the assessed denial."""
-    fraud = fraud_indicators(claim, policy, history, scoped_history=scoped_history)
+    fraud = fraud_indicators(
+        claim, policy, history, scoped_history=scoped_history, prior_claim_count=prior_claim_count,
+    )
     if len(fraud) >= 2:
         return {"decision": "REFER_SIU", "primary_clause": "GEN-3.1",
                 "missing_documents": [], "fraud_indicators": fraud}
