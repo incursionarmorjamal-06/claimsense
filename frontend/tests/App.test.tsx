@@ -617,7 +617,7 @@ describe("App", () => {
       triage.push(approvalFrame(3));
       triage.close();
     });
-    await waitFor(() => expect(live.textContent).toContain("Approval required"), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Approval required"));
   });
 
   it("sends an explicit cancel and waits for the server's terminal state", async () => {
@@ -631,7 +631,7 @@ describe("App", () => {
     const user = userEvent.setup();
     await openClaim(user);
     await user.click(screen.getByRole("button", { name: "Start triage" }));
-    triage.push(statusFrame(1)); // carries run_id r1
+    await act(async () => { triage.push(statusFrame(1)); }); // carries run_id r1
 
     await user.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => {
