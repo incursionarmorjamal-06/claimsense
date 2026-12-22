@@ -109,7 +109,12 @@ async def load_claim(state: AgentState, mcp: McpClient) -> AgentState:
     claim = await mcp.call("get_claim", scope)
     policy = await mcp.call("get_policy", scope)
     history = await mcp.call("get_claim_history", scope)
-    prior_claim_count = history.get("prior_claim_count") if isinstance(history, dict) else None
+    if isinstance(history, list):
+        prior_claim_count = rules.count_recent_claims(
+            claim["incident_date"], (row["date"] for row in history)
+        )
+    else:
+        prior_claim_count = history.get("prior_claim_count") if isinstance(history, dict) else None
     if type(prior_claim_count) is not int or prior_claim_count < 0:
         raise ValueError("invalid_prior_claim_count")
     raw_claim = claim
