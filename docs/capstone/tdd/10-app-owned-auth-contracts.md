@@ -73,13 +73,24 @@ identity design.
 - Keep Pydantic parsing separate from authorization and side-effect checks.
   MCP receipts and SSE payloads must retain their documented shapes.
 
+The implementation keeps the MCP content hash and LangGraph checkpoint ID
+private. `api_claim_versions` maps each claim's current source fingerprint to a
+positive integer revision, incrementing only when that fingerprint changes.
+`triage_api_proposals` maps a `(thread_id, checkpoint_id)` pair to a
+database-generated positive proposal version; a per-claim advisory lock
+serializes new versions, while retries of the same pair reuse its version.
+Approval re-reads the current claim fingerprint and checks both expected
+integers against the current claim and proposal before resuming the graph.
+
 ## Evaluation-profile boundary
 
 The read-only assessment route is for evaluation, not an interactive-user
 feature. It must be disabled on interactive deployments through an explicit
 configuration/profile boundary, use read-only tools and avoid durable
 business writes. Authentication alone does not make an evaluation endpoint
-safe to expose in the interactive profile.
+safe to expose in the interactive profile. Its public claim revision may update
+the version-mapping metadata only; it does not write claim, approval, outcome
+or payout business state.
 
 ## Secrets and failure behavior
 

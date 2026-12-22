@@ -34,13 +34,12 @@ class RedisStreamsQueue:
             if "BUSYGROUP" not in str(exc):
                 raise
 
-    def publish(self, action_id: str, lease_epoch: int, attempt_count: int) -> str:
+    def publish(self, action_id: str, lease_epoch: int) -> str:
         message_id = self.client.xadd(
             self.stream,
             {
                 "action_id": action_id,
                 "lease_epoch": str(lease_epoch),
-                "attempt_count": str(attempt_count),
             },
         )
         return cast(str, message_id)

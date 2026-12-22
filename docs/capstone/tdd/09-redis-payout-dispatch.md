@@ -89,5 +89,15 @@ reclaim, but do not exercise the outbox-to-MCP worker boundary. The worker must
 also make MCP error/result handling and stale-entry acknowledgment explicit.
 These are blocking design/acceptance gaps, not approved implementation details.
 
+The current implementation candidate now publishes only `action_id` and
+`lease_epoch`. The worker validates the structured MCP result and checks the
+PostgreSQL delivery state before acknowledging; a stale epoch is acknowledged
+only after PostgreSQL confirms supersession or a committed state. If stream
+publication fails, it dispatches the same claimed lease directly rather than
+claiming a different payout. Unit tests cover duplicate/stale entries, tool
+errors, result validation and publish-outage fallback. Live worker crash,
+Redis persistence/restart, and PostgreSQL/MCP/Redis integration checks remain
+pending; these unit results do not satisfy the full acceptance set.
+
 **Jamal's decision:** Approved 2026-12-22. TDD-owner review and the acceptance
 checks above remain required before integration is complete.

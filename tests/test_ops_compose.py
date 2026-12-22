@@ -165,6 +165,7 @@ def test_key_free_compose_startup_and_safe_replay():
                     f"FRONTEND_PUBLISHED_PORT={frontend_port}",
                     f"MCP_READ_CLAIM_IDS={claim_id}",
                     f"AUTH_BOOTSTRAP_CLAIM_IDS={claim_id}",
+                    "AUTH_BOOTSTRAP_PAYOUT_LIMIT=1000000000",
                     "MCP_READ_TOKEN=claimsense-smoke-read",
                     "MCP_DECIDE_TOKEN=claimsense-smoke-decide",
                     "MCP_DOCUMENT_TOKEN=claimsense-smoke-document",
@@ -256,6 +257,8 @@ def test_key_free_compose_startup_and_safe_replay():
             approvals = [data for event, data, _ in initial_frames if event == "approval_required"]
             assert approvals, f"triage did not reach the approval gate: {stream}"
             approval = approvals[-1]
+            assert isinstance(approval["claim_version"], int) and approval["claim_version"] > 0
+            assert isinstance(approval["proposal_version"], int) and approval["proposal_version"] > 0
             thread_id = approval["thread_id"]
 
             _compose(project, env_file, "restart", "api")
@@ -283,12 +286,41 @@ def test_key_free_compose_startup_and_safe_replay():
                 "-Atc",
                 "SELECT COUNT(*) FROM outcomes",
             ).stdout.strip()
+            edit_body = json.dumps(
+                {
+                    "reviewer_id": "handler",
+                    "choice": "edit",
+                    "expected_claim_version": approval["claim_version"],
+                    "expected_proposal_version": approval["proposal_version"],
+                    "payout_override": 1,
+                    "note": "Smoke-test correction",
+                }
+            ).encode()
+            _, edit_stream = _request(
+                f"{api_url}/approvals/{thread_id}",
+                method="POST",
+                headers={
+                    "Accept": "text/event-stream",
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": request_key,
+                    "X-Reviewer-ID": "handler",
+                    **auth_headers,
+                },
+                body=edit_body,
+            )
+            revised_approvals = [
+                data for event, data, _ in _frames(edit_stream)
+                if event == "approval_required"
+            ]
+            assert revised_approvals, f"edit did not create a new proposal: {edit_stream}"
+            revised = revised_approvals[-1]
+            assert revised["proposal_version"] > approval["proposal_version"]
             reject_body = json.dumps(
                 {
                     "reviewer_id": "handler",
                     "choice": "reject",
-                    "expected_proposal_version": approval["proposal_version"],
-                    "expected_claim_version": approval["claim_version"],
+                    "expected_proposal_version": revised["proposal_version"],
+                    "expected_claim_version": revised["claim_version"],
                 }
             ).encode()
             _, rejection_stream = _request(
