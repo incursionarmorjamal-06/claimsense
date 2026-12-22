@@ -1,4 +1,4 @@
-CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 
 CREATE TABLE IF NOT EXISTS claims (
     claim_id text PRIMARY KEY,
@@ -160,20 +160,34 @@ CREATE TABLE IF NOT EXISTS policy_revisions (
     CHECK (effective_to IS NULL OR effective_from IS NULL OR effective_to >= effective_from)
 );
 
-CREATE TABLE IF NOT EXISTS policy_clauses (
-    product text NOT NULL,
-    revision text NOT NULL,
-    clause_id text NOT NULL,
-    ordinal integer NOT NULL,
-    title text NOT NULL,
-    text text NOT NULL,
-    content_hash text NOT NULL,
-    embedding_model text NOT NULL,
-    embedding_dims integer NOT NULL,
-    embedding vector(256) NOT NULL,
-    PRIMARY KEY (product, revision, clause_id),
-    FOREIGN KEY (product, revision) REFERENCES policy_revisions(product, revision)
-);
+-- The extension may already live outside the application's search path.
+DO $$
+DECLARE
+    vector_schema name;
+BEGIN
+    SELECT n.nspname INTO STRICT vector_schema
+    FROM pg_extension AS e
+    JOIN pg_namespace AS n ON n.oid = e.extnamespace
+    WHERE e.extname = 'vector';
+
+    EXECUTE format($ddl$
+        CREATE TABLE IF NOT EXISTS policy_clauses (
+            product text NOT NULL,
+            revision text NOT NULL,
+            clause_id text NOT NULL,
+            ordinal integer NOT NULL,
+            title text NOT NULL,
+            text text NOT NULL,
+            content_hash text NOT NULL,
+            embedding_model text NOT NULL,
+            embedding_dims integer NOT NULL,
+            embedding %I.vector(256) NOT NULL,
+            PRIMARY KEY (product, revision, clause_id),
+            FOREIGN KEY (product, revision) REFERENCES policy_revisions(product, revision)
+        )
+    $ddl$, vector_schema);
+END
+$$;
 
 CREATE INDEX IF NOT EXISTS policy_clauses_scope
     ON policy_clauses (product, revision);

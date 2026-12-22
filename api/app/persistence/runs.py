@@ -181,7 +181,7 @@ class RunStore:
             if current is None:
                 raise UnknownRun(run_id)
             if current[5] not in {"running", "awaiting_approval"}:
-                raise PersistenceError(f"run {run_id!r} is terminal")
+                raise RunLeaseConflict(f"run {run_id!r} is terminal")
             if current[5] == "awaiting_approval" and not resume_approval:
                 raise RunLeaseConflict("approval-paused runs require an approved resume")
             if current[9] is True:

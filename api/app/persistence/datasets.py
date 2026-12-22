@@ -349,6 +349,9 @@ def import_dataset(data_dir: str | Path, dsn: str) -> DatasetImportResult:
             raise DatasetImportError(
                 f"claim {mismatch[0]!r} product does not match its staged policy"
             )
+        # Use the wording importer's lock so a publish cannot change bindings
+        # between validation and commit.
+        conn.execute("SELECT pg_advisory_xact_lock(45217002)")
         _check_policy_bindings(conn, policies_by_number, policy_dates)
 
         active = conn.execute(

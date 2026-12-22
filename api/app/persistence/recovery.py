@@ -17,9 +17,12 @@ from api.app.persistence.runs import (
     Run,
     RunLeaseConflict,
     RunStore,
+    StaleRunLease,
 )
 
-RecoveryAction = Literal["start", "resume", "awaiting_approval", "completed", "quarantined"]
+RecoveryAction = Literal[
+    "start", "resume", "awaiting_approval", "completed", "halted", "rejected", "quarantined"
+]
 
 
 class CheckpointTask(Protocol):
@@ -116,30 +119,65 @@ def _quarantine(
             )
 
 
-def _pause_for_approval(store: RunStore, run: Run, worker_id: str) -> None:
+def _set_run_status(store: RunStore, run: Run, worker_id: str, status: str) -> None:
     with psycopg.connect(store.dsn) as conn:
         with conn.transaction():
             store.set_status(
                 conn,
                 run.claim_id,
                 run.run_id,
-                "awaiting_approval",
+                status,
                 worker_id=worker_id,
                 lease_epoch=run.lease_epoch,
             )
 
 
-def _complete_run(store: RunStore, run: Run, worker_id: str) -> None:
-    with psycopg.connect(store.dsn) as conn:
-        with conn.transaction():
-            store.set_status(
-                conn,
-                run.claim_id,
-                run.run_id,
-                "completed",
-                worker_id=worker_id,
-                lease_epoch=run.lease_epoch,
-            )
+async def _recover_run(
+    store: RunStore,
+    graph: RecoverableGraph,
+    run: Run,
+    worker_id: str,
+    lease_seconds: int,
+) -> RecoveryResult:
+    event = await asyncio.to_thread(_reconcile_outcome, store, run, worker_id)
+    if event is not None:
+        finished = replace(run, status="completed", lease_owner=None, lease_until=None)
+        return RecoveryResult(finished, worker_id, "completed", event=event)
+
+    config = {"configurable": {"thread_id": run.thread_id}}
+    snapshot = await graph.aget_state(config)
+    if snapshot is not None:
+        issue = _checkpoint_issue(run, snapshot)
+        if issue is not None:
+            await asyncio.to_thread(_quarantine, store, run, worker_id, issue)
+            halted = replace(run, status="halted", lease_owner=None, lease_until=None)
+            return RecoveryResult(halted, worker_id, "quarantined")
+
+    if snapshot and snapshot.next and any(task.interrupts for task in snapshot.tasks):
+        await asyncio.to_thread(_set_run_status, store, run, worker_id, "awaiting_approval")
+        paused = replace(
+            run, status="awaiting_approval", lease_owner=None, lease_until=None
+        )
+        return RecoveryResult(paused, worker_id, "awaiting_approval", snapshot)
+
+    if snapshot is None or not snapshot.values or snapshot.next:
+        lease_until = await asyncio.to_thread(
+            store.renew, run.run_id, worker_id, run.lease_epoch, lease_seconds=lease_seconds
+        )
+        action: Literal["start", "resume"] = (
+            "resume" if snapshot and snapshot.values else "start"
+        )
+        return RecoveryResult(
+            replace(run, lease_until=lease_until), worker_id, action, snapshot
+        )
+
+    status: Literal["completed", "halted", "rejected"] = "completed"
+    stop_reason = snapshot.values.get("stop_reason")
+    if stop_reason:
+        status = "rejected" if stop_reason == "rejected_by_handler" else "halted"
+    await asyncio.to_thread(_set_run_status, store, run, worker_id, status)
+    finished = replace(run, status=status, lease_owner=None, lease_until=None)
+    return RecoveryResult(finished, worker_id, status, snapshot)
 
 
 async def recover_expired_runs(
@@ -160,71 +198,8 @@ async def recover_expired_runs(
                 worker_id,
                 lease_seconds=lease_seconds,
             )
-        except RunLeaseConflict:
+            result = await _recover_run(store, graph, run, worker_id, lease_seconds)
+        except (RunLeaseConflict, StaleRunLease):
             continue
-
-        event = await asyncio.to_thread(_reconcile_outcome, store, run, worker_id)
-        if event is not None:
-            results.append(
-                RecoveryResult(
-                    replace(run, status="completed", lease_owner=None, lease_until=None),
-                    worker_id,
-                    "completed",
-                    event=event,
-                )
-            )
-            continue
-
-        config = {"configurable": {"thread_id": run.thread_id}}
-        snapshot = await graph.aget_state(config)
-        if snapshot is None:
-            results.append(RecoveryResult(run, worker_id, "start"))
-            continue
-        issue = _checkpoint_issue(run, snapshot)
-        if issue is not None:
-            await asyncio.to_thread(_quarantine, store, run, worker_id, issue)
-            results.append(
-                RecoveryResult(
-                    replace(run, status="halted", lease_owner=None, lease_until=None),
-                    worker_id,
-                    "quarantined",
-                    snapshot=snapshot,
-                )
-            )
-            continue
-
-        if not snapshot.values:
-            results.append(RecoveryResult(run, worker_id, "start"))
-            continue
-
-        if any(task.interrupts for task in snapshot.tasks):
-            await asyncio.to_thread(_pause_for_approval, store, run, worker_id)
-            results.append(
-                RecoveryResult(
-                    replace(
-                        run,
-                        status="awaiting_approval",
-                        lease_owner=None,
-                        lease_until=None,
-                    ),
-                    worker_id,
-                    "awaiting_approval",
-                    snapshot=snapshot,
-                )
-            )
-            continue
-
-        if not snapshot.next:
-            await asyncio.to_thread(_complete_run, store, run, worker_id)
-            results.append(
-                RecoveryResult(
-                    replace(run, status="completed", lease_owner=None, lease_until=None),
-                    worker_id,
-                    "completed",
-                    snapshot=snapshot,
-                )
-            )
-            continue
-
-        results.append(RecoveryResult(run, worker_id, "resume", snapshot=snapshot))
+        results.append(result)
     return results

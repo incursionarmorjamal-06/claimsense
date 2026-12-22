@@ -233,6 +233,18 @@ def test_migration_provisions_separate_runtime_logins(postgres_url, monkeypatch)
                 api.execute(
                     "SELECT payload FROM claims WHERE claim_id = 'C1'"
                 ).fetchone()
+        async def check_checkpoint_role():
+            async with postgres_checkpointer(api_dsn) as saver:
+                cursor = await saver.conn.execute(
+                    "SELECT current_schema(), tableowner FROM pg_tables "
+                    "WHERE schemaname = current_schema() AND tablename = 'checkpoints'"
+                )
+                assert await cursor.fetchone() == {
+                    "current_schema": "claimsense_checkpoints",
+                    "tableowner": "claimsense_api_runtime",
+                }
+
+        _run_async(check_checkpoint_role())
         api_store = RunStore(api_dsn)
         api_run = api_store.start("C1", "api-runtime-request")
         api_lease = api_store.acquire(api_run.run_id, "api-runtime-worker")
@@ -656,11 +668,84 @@ def test_recovery_quarantines_checkpoint_with_wrong_claim(postgres_url):
 
     recovered = _run_async(recover_expired_runs(store, WrongClaimGraph()))
     assert recovered[0].action == "quarantined"
+    assert recovered[0].snapshot is None
     with psycopg.connect(postgres_url) as conn:
         assert conn.execute(
             "SELECT reason FROM triage_checkpoint_quarantine WHERE run_id = %s",
             (run.run_id,),
         ).fetchone() == ("checkpoint_claim_mismatch",)
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "status"),
+    [(None, "completed"), ("validation_failed", "halted"), ("rejected_by_handler", "rejected")],
+)
+def test_recovery_preserves_terminal_checkpoint_status(postgres_url, stop_reason, status):
+    _seed_claim(postgres_url)
+    store = RunStore(postgres_url)
+    run = store.start("C1", "request-1")
+
+    class FinishedGraph:
+        async def aget_state(self, config):
+            return SimpleNamespace(
+                values={
+                    "claim_id": run.claim_id,
+                    "thread_id": run.thread_id,
+                    "stop_reason": stop_reason,
+                },
+                next=(),
+                tasks=(),
+            )
+
+    recovered = _run_async(recover_expired_runs(store, FinishedGraph()))
+    assert [result.action for result in recovered] == [status]
+    stored = store.get_by_thread(run.claim_id, run.thread_id, run.request_id)
+    assert stored.status == status
+    assert stored.lease_owner is None
+
+
+def test_recovery_skips_run_completed_after_candidate_scan(postgres_url, monkeypatch):
+    _seed_claim(postgres_url)
+    _seed_claim(postgres_url, "C2")
+    store = RunStore(postgres_url)
+    first = store.start("C1", "request-1")
+    second = store.start("C2", "request-2")
+    scanned = store.recoverable_runs()
+    lease = _lease(store, first)
+    with psycopg.connect(postgres_url) as conn:
+        store.set_status(
+            conn, first.claim_id, first.run_id, "completed",
+            worker_id=lease.lease_owner, lease_epoch=lease.lease_epoch,
+        )
+    monkeypatch.setattr(store, "recoverable_runs", lambda: scanned)
+
+    class EmptyGraph:
+        async def aget_state(self, config):
+            return None
+
+    recovered = _run_async(recover_expired_runs(store, EmptyGraph()))
+    assert [(result.run.run_id, result.action) for result in recovered] == [
+        (second.run_id, "start"),
+    ]
+
+
+def test_recovery_skips_run_whose_lease_expires_during_checkpoint_read(postgres_url):
+    _seed_claim(postgres_url)
+    store = RunStore(postgres_url)
+    run = store.start("C1", "request-1")
+
+    class SlowGraph:
+        async def aget_state(self, config):
+            with psycopg.connect(postgres_url) as conn:
+                conn.execute(
+                    "UPDATE triage_runs SET lease_until = clock_timestamp() "
+                    "WHERE run_id = %s",
+                    (run.run_id,),
+                )
+            return None
+
+    assert _run_async(recover_expired_runs(store, SlowGraph())) == []
+    assert [candidate.run_id for candidate in store.recoverable_runs()] == [run.run_id]
 
 
 def test_rolled_back_append_does_not_consume_a_sequence(postgres_url):
