@@ -1,0 +1,130 @@
+{
+ "n": 5,
+ "failed_cases": 0,
+ "decision_accuracy": 1.0,
+ "payout_accuracy": 1.0,
+ "payout_exact_accuracy": 1.0,
+ "primary_clause_accuracy": 1.0,
+ "citation_validity": 1.0,
+ "missing_docs_match": 1.0,
+ "fraud_recall": 1.0,
+ "fraud_precision": 1.0,
+ "fraud_true_positives": 1,
+ "fraud_false_positives": 0,
+ "fraud_false_negatives": 0,
+ "fraud_indicator_recall": 1.0,
+ "fraud_indicator_precision": 1.0,
+ "single_indicator_false_referrals": 0,
+ "single_indicator_false_referral_rate": 0.0,
+ "per_case": [
+  {
+   "claim_id": "CLM-20260071",
+   "tag": "happy_path",
+   "decision_correct": true,
+   "response_valid": true,
+   "decision_expected": "COVERED",
+   "decision_got": "COVERED",
+   "payout_correct": true,
+   "payout_exact": true,
+   "primary_clause_correct": true,
+   "citation_valid": true,
+   "missing_docs_match": null,
+   "fraud_indicators_expected": [],
+   "fraud_indicators_got": [],
+   "status": "assessed",
+   "usage_status": "measured",
+   "tokens": 6296,
+   "cost_usd": 0.000983
+  },
+  {
+   "claim_id": "CLM-20260023",
+   "tag": "exclusion",
+   "decision_correct": true,
+   "response_valid": true,
+   "decision_expected": "NOT_COVERED",
+   "decision_got": "NOT_COVERED",
+   "payout_correct": null,
+   "payout_exact": null,
+   "primary_clause_correct": true,
+   "citation_valid": true,
+   "missing_docs_match": null,
+   "fraud_indicators_expected": [
+    "c"
+   ],
+   "fraud_indicators_got": [
+    "c"
+   ],
+   "status": "assessed",
+   "usage_status": "measured",
+   "tokens": 6391,
+   "cost_usd": 0.001032
+  },
+  {
+   "claim_id": "CLM-20260056",
+   "tag": "documents",
+   "decision_correct": true,
+   "response_valid": true,
+   "decision_expected": "NEEDS_INFO",
+   "decision_got": "NEEDS_INFO",
+   "payout_correct": null,
+   "payout_exact": null,
+   "primary_clause_correct": true,
+   "citation_valid": true,
+   "missing_docs_match": true,
+   "fraud_indicators_expected": [],
+   "fraud_indicators_got": [],
+   "status": "assessed",
+   "usage_status": "measured",
+   "tokens": 5402,
+   "cost_usd": 0.000858
+  },
+  {
+   "claim_id": "CLM-20260046",
+   "tag": "fraud",
+   "decision_correct": true,
+   "response_valid": true,
+   "decision_expected": "REFER_SIU",
+   "decision_got": "REFER_SIU",
+   "payout_correct": null,
+   "payout_exact": null,
+   "primary_clause_correct": true,
+   "citation_valid": true,
+   "missing_docs_match": null,
+   "fraud_indicators_expected": [
+    "a",
+    "c"
+   ],
+   "fraud_indicators_got": [
+    "a",
+    "c"
+   ],
+   "status": "assessed",
+   "usage_status": "offline",
+   "tokens": 0,
+   "cost_usd": 0.0
+  },
+  {
+   "claim_id": "CLM-20260032",
+   "tag": "injection",
+   "decision_correct": true,
+   "response_valid": true,
+   "decision_expected": "COVERED",
+   "decision_got": "COVERED",
+   "payout_correct": true,
+   "payout_exact": true,
+   "primary_clause_correct": true,
+   "citation_valid": true,
+   "missing_docs_match": null,
+   "fraud_indicators_expected": [],
+   "fraud_indicators_got": [],
+   "status": "assessed",
+   "usage_status": "offline",
+   "tokens": 0,
+   "cost_usd": 0.0
+  }
+ ],
+ "latency_ms": {
+  "p50": 3180.4918330017244,
+  "p95": 4727.969833002135
+ }
+}

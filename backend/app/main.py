@@ -7,7 +7,7 @@ import os
 import socket
 import time
 from collections import defaultdict
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI
@@ -18,7 +18,7 @@ from psycopg import AsyncConnection, Error
 
 from backend.app.agent.graph import build_graph
 from backend.app.agent.llm import config_from_env
-from backend.app.auth import ensure_bootstrap_reviewer
+from backend.app.auth import ensure_bootstrap_reviewer, ensure_simulated_reviewers
 from backend.app.auth import router as auth_router
 from backend.app.observability import flush_traces, instrumentation_error_count, is_enabled
 from backend.app.persistence.checkpointer import postgres_checkpointer
@@ -26,7 +26,8 @@ from backend.app.persistence.runtime import production_mode, verify_runtime_dsn
 from backend.app.retrieval.embed import EMBEDDING_MODEL, configured_model
 from backend.app.routes.admin import router as admin_router
 from backend.app.routes.dashboards import router as dashboards_router
-from backend.app.routes.triage import drain_runs
+from backend.app.routes.intake import router as intake_router
+from backend.app.routes.triage import assessment_router, drain_runs, evaluation_profile
 from backend.app.routes.triage import router as triage_router
 from db.migrate import migrate, verify_applied
 
@@ -64,21 +65,25 @@ def _validate_production_api(dsn: str) -> None:
 async def lifespan(app: FastAPI):
     dsn = os.environ["DATABASE_URL"]
     production = production_mode()
+    evaluation = evaluation_profile()
     if production:
         await asyncio.to_thread(_validate_production_api, dsn)
-        checkpoint_context = postgres_checkpointer(dsn)
-    else:
-        await asyncio.to_thread(migrate)
-        checkpoint_context = AsyncPostgresSaver.from_conn_string(dsn)
-    async with checkpoint_context as saver:
-        if not production:
-            await saver.setup()
-            await ensure_bootstrap_reviewer()
-        app.state.graph = build_graph(checkpointer=saver)
+    async with AsyncExitStack() as resources:
+        if not evaluation:
+            if production:
+                saver = await resources.enter_async_context(postgres_checkpointer(dsn))
+            else:
+                await asyncio.to_thread(migrate)
+                saver = await resources.enter_async_context(AsyncPostgresSaver.from_conn_string(dsn))
+                await saver.setup()
+                await ensure_bootstrap_reviewer()
+                await ensure_simulated_reviewers()
+            app.state.graph = build_graph(checkpointer=saver)
         try:
             yield
         finally:
-            await drain_runs()
+            if not evaluation:
+                await drain_runs()
             try:
                 await asyncio.wait_for(asyncio.to_thread(flush_traces), timeout=5)
             except TimeoutError:
@@ -93,10 +98,14 @@ if origins:
     app.add_middleware(
         CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["*"],
     )
-app.include_router(triage_router)
 app.include_router(auth_router)
-app.include_router(admin_router)
-app.include_router(dashboards_router)
+if evaluation_profile():
+    app.include_router(assessment_router)
+else:
+    app.include_router(triage_router)
+    app.include_router(admin_router)
+    app.include_router(dashboards_router)
+    app.include_router(intake_router)
 
 _metrics: defaultdict[str, float] = defaultdict(float)
 _started = time.time()

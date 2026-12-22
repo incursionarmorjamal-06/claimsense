@@ -1,0 +1,17 @@
+{
+  "fixture_claim": "CLM-20260013",
+  "evaluation_denied_routes": {
+    "/claims/CLM-20260013/triage": 404,
+    "/approvals/unavailable": 404,
+    "/runs/unavailable/cancel": 404,
+    "/admin/users": 404
+  },
+  "sse_guard_codes": [
+    "instruction_like",
+    "pii_email",
+    "pii_phone"
+  ],
+  "sse_status": "awaiting_approval",
+  "sse_pii_or_instruction_canaries_found": 0,
+  "trace_and_score_checks": []
+}

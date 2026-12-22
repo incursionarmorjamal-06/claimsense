@@ -51,6 +51,39 @@ def _query_for(claim: dict) -> str:
             f"settlement required documents")
 
 
+def test_citation_score_uses_the_bound_general_wording_revision(tmp_path, monkeypatch):
+    out, store = _frozen_corpus(tmp_path)
+    monkeypatch.setenv("DATA_DIR", str(out))
+    claim = json.loads((out / "claims.json").read_text())[0]
+    policies = {p["policy_number"]: p for p in json.loads((out / "policies.json").read_text())}
+    scope = scope_for_policy(policies[claim["policy_number"]])
+    rows = {row.clause_id: row for row in store.scoped_clauses(scope)}
+    general = rows["GEN-2.1"]
+    expected = {
+        "claim_id": claim["claim_id"],
+        "decision": "NEEDS_INFO",
+        "primary_clause": general.clause_id,
+        "missing_documents": [],
+    }
+    snapshot = {
+        "clause_id": general.clause_id,
+        "policy_version": general.revision,
+        "content_hash": general.content_hash,
+    }
+    response = {
+        **expected,
+        "cited_clauses": [general.clause_id],
+        "citation_snapshots": [snapshot],
+    }
+
+    assert score_case(expected, response)["citation_valid"]
+    snapshot["policy_version"] = scope.revision
+    assert not score_case(expected, response)["citation_valid"]
+    snapshot["policy_version"] = general.revision
+    snapshot["content_hash"] = "incorrect"
+    assert not score_case(expected, response)["citation_valid"]
+
+
 def test_scoped_retrieval_report(tmp_path, capsys):
     """TDD-02 acceptance metric: top-5 deciding-clause recall vs full-map
     citation validity for three rankers on the same frozen queries and scope."""

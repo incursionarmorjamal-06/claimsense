@@ -1,9 +1,27 @@
 import asyncio
+import runpy
 
 from starlette.requests import Request
 
 from backend.app.auth import AuthReviewer
 from backend.app.routes import triage
+
+
+def test_evaluation_process_only_mounts_assessment_and_auth_routes(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("CLAIMSENSE_PROFILE", "evaluation")
+    monkeypatch.setenv("CLAIMSENSE_ENV", "development")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused:1/assessment")
+    app = runpy.run_module("backend.app.main")["app"]
+
+    with TestClient(app) as client:
+        paths = client.get("/openapi.json").json()["paths"]
+        assert "/claims/{claim_id}/triage/run" in paths
+        assert "/auth/login" in paths
+        assert not hasattr(app.state, "graph")
+        for path in ("/claims/C1/triage", "/approvals/R1", "/runs/R1/cancel", "/admin/users"):
+            assert client.post(path, json={}).status_code == 404
 
 
 def test_claim_detail_resolves_policy_from_claim_id_and_screens_bindings(monkeypatch):

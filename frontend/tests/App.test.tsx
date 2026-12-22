@@ -201,7 +201,13 @@ describe("App", () => {
     const approve = new FakeStream();
     const { calls } = mockFetch(baseRoutes((url, init) => {
       if (url === "/api/claims/C1/triage" && init?.method === "POST") return sseResponse(triage);
-      if (url === "/api/approvals/t1" && init?.method === "POST") return sseResponse(approve);
+      if (url === "/api/approvals/t1" && init?.method === "POST") {
+        const approvalKey = new Headers(init.headers).get("Idempotency-Key");
+        const startKey = calls.find((call) => call.url === "/api/claims/C1/triage")?.headers["Idempotency-Key"];
+        return approvalKey && approvalKey === startKey
+          ? sseResponse(approve)
+          : jsonResponse({ detail: "unknown run" }, 404);
+      }
       if (url === "/api/claims/C1/payouts/a1") {
         return jsonResponse({ delivery_state: "SUCCEEDED", receipt: "simulated-receipt-1" });
       }
@@ -216,17 +222,28 @@ describe("App", () => {
     }
     await startTriage(user, triage);
 
-    // Cited wording is expandable.
-    const summary = document.querySelector(".citation summary");
-    expect(summary).not.toBeNull();
-    expect(summary).toHaveTextContent("TRAVEL-2.2");
-    expect(summary!.closest("details")).toHaveTextContent("Pay INR 5,000");
+    const recommendation = screen.getByRole("button", { name: /Agent recommendation/ });
+    const decisionGate = screen.getByRole("button", { name: /Decision gate/ });
+    expect(decisionGate).toHaveAttribute("aria-expanded", "true");
+    await user.type(screen.getByRole("textbox", { name: /Note/ }), "Reviewed the policy");
+    await user.click(recommendation);
+    expect(decisionGate).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+
+    const citation = screen.getByText(/TRAVEL-2\.2/, { selector: "summary span" });
+    await user.click(citation);
+    expect(screen.getByText(/Pay INR 5,000/)).toBeVisible();
+    await user.click(recommendation);
+    expect(recommendation).toHaveAttribute("aria-expanded", "false");
+    await user.click(decisionGate);
+    expect(screen.getByRole("textbox", { name: /Note/ })).toHaveValue("Reviewed the policy");
 
     await user.click(screen.getByRole("button", { name: "Approve" }));
     const post = calls.find((c) => c.url === "/api/approvals/t1")!;
     expect(post.method).toBe("POST");
     expect(post.headers["X-Reviewer-ID"]).toBe("reviewer-1");
-    expect(post.headers["Idempotency-Key"]).toBeTruthy();
+    const start = calls.find((call) => call.url === "/api/claims/C1/triage")!;
+    expect(post.headers["Idempotency-Key"]).toBe(start.headers["Idempotency-Key"]);
     expect(JSON.parse(post.body!)).toMatchObject({
       reviewer_id: "reviewer-1", choice: "approve",
       expected_claim_version: 7, expected_proposal_version: 2,
@@ -364,6 +381,9 @@ describe("App", () => {
     const replay = calls.find((c) => c.url.startsWith("/api/claims/C1/events"))!;
     expect(replay.method).toBe("GET");
     expect(replay.headers["Last-Event-ID"]).toBeUndefined();
+    expect(replay.headers["Idempotency-Key"]).toBe(
+      calls.find((call) => call.url === "/api/claims/C1/triage")?.headers["Idempotency-Key"],
+    );
 
     snapshot.push(sseFrame("C1.20", "snapshot", {
       claim_id: "C1", thread_id: "t1", run_id: "r1", claim_version: 7,
@@ -437,6 +457,91 @@ describe("App", () => {
     expect(await screen.findByText(/Proposal v2 under review/)).toBeInTheDocument();
   });
 
+  it("restores the existing run and draft when returning to a claim", async () => {
+    const triage = new FakeStream();
+    const approvalData = {
+      claim_id: "C1", thread_id: "t1", run_id: "r1", claim_version: 7, proposal_version: 2,
+    };
+    const events = [
+      { seq: 1, event: "status", data: { ...approvalData, node: "assess", message: "assess running" } },
+      { seq: 2, event: "decision", data: triageResultData() },
+      { seq: 3, event: "approval_required", data: approvalData },
+    ];
+    const { calls } = mockFetch(baseRoutes((url) => {
+      if (url === "/api/claims/C1/triage") return sseResponse(triage);
+      if (url === "/api/claims/C1/events?thread_id=t1") {
+        const recorded = calls.some(call => call.url === "/api/approvals/t1");
+        const history = recorded
+          ? [...events, { seq: 4, event: "done", data: { ...approvalData, status: "recorded" } }]
+          : events;
+        return new Response(sseFrame(`t1.${history.length}`, "snapshot", {
+          thread_id: "t1", watermark: history.length, events: history,
+        }));
+      }
+      if (url === "/api/approvals/t1") return new Response(doneFrame(4, { action_id: null }));
+      return undefined;
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+
+    await openClaim(user);
+    await startTriage(user, triage);
+    await user.type(screen.getByRole("textbox", { name: /Note/ }), "Draft for C1");
+    await openClaim(user, "C2");
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+
+    await openClaim(user);
+    expect(await screen.findByRole("textbox", { name: /Note/ })).toHaveValue("Draft for C1");
+    await user.click(screen.getByRole("button", { name: /Agent activity/ }));
+    expect(screen.getByText("assess: assess running")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Agent recommendation/ }));
+    expect(screen.getByText(/delay qualifies/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /Decision gate/ }));
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await screen.findByText(/Decision recorded/);
+
+    await openClaim(user, "C2");
+    await openClaim(user);
+    expect(await screen.findByText(/Decision recorded/)).toBeVisible();
+    const starts = calls.filter(call => call.url === "/api/claims/C1/triage");
+    expect(starts).toHaveLength(1);
+    for (const call of calls.filter(call => call.url.includes("/events") || call.url.startsWith("/api/approvals"))) {
+      expect(call.headers["Idempotency-Key"]).toBe(starts[0].headers["Idempotency-Key"]);
+    }
+  });
+
+  it("reuses the original start key when switching tickets before the first event", async () => {
+    const initial = new FakeStream();
+    const resumed = new FakeStream();
+    const { calls } = mockFetch(baseRoutes((url) => {
+      if (url === "/api/claims/C1/triage") {
+        const starts = calls.filter(call => call.url === url);
+        if (starts.length === 1) return sseResponse(initial);
+        if (starts[0].headers["Idempotency-Key"] === starts.at(-1)?.headers["Idempotency-Key"]) {
+          return sseResponse(resumed);
+        }
+        return jsonResponse({ detail: "started a different run" }, 409);
+      }
+      return undefined;
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+
+    await openClaim(user);
+    await user.click(screen.getByRole("button", { name: "Start triage" }));
+    await openClaim(user, "C2");
+    initial.close();
+    await openClaim(user);
+    expect(screen.getByRole("button", { name: "Triage in progress" })).toBeDisabled();
+    resumed.push(statusFrame(1));
+    expect(await screen.findByText("assess: assess running")).toBeVisible();
+    resumed.push(decisionFrame(2));
+    resumed.push(approvalFrame(3));
+    resumed.close();
+    expect(await screen.findByRole("button", { name: "Approve" })).toBeEnabled();
+    expect(calls.filter(call => call.url === "/api/claims/C1/triage")).toHaveLength(2);
+  });
+
   it("clears the previous claim while the newly selected claim loads", async () => {
     let finishDetail!: (response: Response) => void;
     const pendingDetail = new Promise<Response>((resolve) => { finishDetail = resolve; });
@@ -506,11 +611,13 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "Start triage" }));
     expect(live.textContent).toContain("Triage started");
-    triage.push(statusFrame(1));
-    triage.push(decisionFrame(2));
-    triage.push(approvalFrame(3));
-    triage.close();
-    await waitFor(() => expect(live.textContent).toContain("Approval required"));
+    await act(async () => {
+      triage.push(statusFrame(1));
+      triage.push(decisionFrame(2));
+      triage.push(approvalFrame(3));
+      triage.close();
+    });
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Approval required"));
   });
 
   it("sends an explicit cancel and waits for the server's terminal state", async () => {
@@ -524,7 +631,7 @@ describe("App", () => {
     const user = userEvent.setup();
     await openClaim(user);
     await user.click(screen.getByRole("button", { name: "Start triage" }));
-    triage.push(statusFrame(1)); // carries run_id r1
+    await act(async () => { triage.push(statusFrame(1)); }); // carries run_id r1
 
     await user.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => {

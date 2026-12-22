@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from fakeredis import FakeRedis
 from redis.exceptions import ConnectionError
 
+from backend.app import observability
 from mcp_server.dispatch import DeliveryState
 from mcp_server.redis_queue import RedisStreamsQueue, StreamJob
 from mcp_server.server import PayoutDelivery
@@ -48,7 +49,19 @@ class FakeQueue:
         self.acknowledged.append(job)
 
 
-def test_publish_read_acknowledge_and_duplicate_safe_stream():
+def test_publish_read_acknowledge_and_duplicate_safe_stream(monkeypatch):
+    started = []
+    finished = {}
+
+    class TraceClient:
+        def start_observation(self, **kwargs):
+            started.append(kwargs)
+            return SimpleNamespace(
+                update=lambda **fields: finished.update({kwargs["name"]: fields}),
+                end=lambda: None,
+            )
+
+    monkeypatch.setattr(observability, "_configured_client", TraceClient)
     redis = FakeRedis(decode_responses=True)
     queue = RedisStreamsQueue(redis, stream="test:payouts", group="test-workers", consumer="w1")
     queue.ensure_group()
@@ -59,10 +72,17 @@ def test_publish_read_acknowledge_and_duplicate_safe_stream():
     assert message_id
     assert job == StreamJob(job.message_id, "action-1", 3)
     assert not queue.read(block_ms=1)
-    queue.acknowledge(job)
+    asyncio.run(_dispatch_stream_job(FakeClient(), StatusOutbox(3, "SUCCEEDED"), queue, job))
     assert redis.xpending("test:payouts", "test-workers")["pending"] == 0
     [(_, entries)] = redis.xrange("test:payouts")
     assert entries == {"action_id": "action-1", "lease_epoch": "3"}
+    assert [span["name"] for span in started] == [
+        "payout.redis.publish", "payout.redis.pickup", "payout.redis.ack",
+    ]
+    assert len({span["trace_context"]["trace_id"] for span in started}) == 1
+    assert started[1]["metadata"]["delivery_source"] == "read"
+    assert finished["payout.redis.ack"]["metadata"] == {"acknowledged": True}
+    assert "action-1" not in repr((started, finished))
 
 
 def test_reclaim_moves_stale_pending_delivery_to_active_consumer():

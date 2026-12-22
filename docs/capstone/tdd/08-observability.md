@@ -16,9 +16,22 @@ The API uses the Langfuse Python SDK's manual observation API. Do not install
 automatic LangGraph callbacks or decorators that capture full inputs, outputs
 or exceptions. Each run gets a stable opaque trace ID derived from its
 randomized run ID. Trace metadata is limited to workflow/mode, configured model,
-completion status, usage status, latency, token count and cost. No input, output,
-claim/person ID, claimant text, policy text, prompt, tool payload or graph state
-is submitted.
+completion status, usage status, latency, token count and cost. Each executed
+triage stage has a timed observation with an allowlisted outcome. Approval
+interrupts appear as `awaiting_approval`. Retrieval shows the ranking mode
+(`hybrid`, `bm25`, or `legacy_bm25`), outcome, and returned hit count on success.
+The assessment span records whether the adapter attempted the provider and the
+assessment status. The nested native generation records the model,
+provider-reported input/output tokens and the application-calculated USD cost
+when available. Offline and pre-call stops generate no provider observation.
+Export excludes retrieval queries, claimant
+inputs, model outputs, claim/person IDs, policy text, prompts, tool payloads
+and graph state.
+
+The payout dispatcher traces Redis publish, worker pickup or reclaim, and
+acknowledgment with an opaque trace ID derived from the payout action ID and
+lease epoch. This links the dispatcher observations without changing the Redis
+payload in TDD 09. Direct MCP fallback uses the same payout-lease trace ID.
 
 The evaluation harness adds only fixed-name boolean scores
 (`decision_correct`, `response_valid`, `primary_clause_correct`,
@@ -64,8 +77,9 @@ tests/test_ops_compose.py -q`, `uv run --locked ruff check`,
 
 ## Verification state
 
-The implementation and API integration tests pass; Compose configuration
-validates with the observability profile. The full Langfuse stack was not
-started here: the available Docker daemon reports about 8.3 GiB RAM, below
-Langfuse's 16 GiB recommendation. Live trace visibility and the synthetic
-canary check against a running Langfuse instance remain pending.
+Local Compose validation passed with the observability and dispatch profiles.
+A smoke check against the running Langfuse API confirmed a synthetic
+generation with 145 tokens and USD 0.000033, and all three Redis observations
+on one trace after the worker acknowledged an entry on an isolated test
+stream. The canary values were absent from the exported observations. The
+smoke used a mocked model response and did not execute a payout.

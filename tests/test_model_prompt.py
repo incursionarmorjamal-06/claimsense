@@ -3,7 +3,10 @@ import json
 from dataclasses import replace
 
 import httpx
+from langfuse import Langfuse
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+from backend.app import observability
 from backend.app.agent import graph
 from backend.app.agent.llm import _build_messages
 
@@ -79,12 +82,56 @@ def test_env_selected_chat_model_uses_the_structured_openai_request(monkeypatch)
             "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20},
         })
 
-    assessment, usage = asyncio.run(llm.assess(
-        {"claim": {"product": "MOTOR"}},
-        [{"clause_id": "MOTOR-2.1"}],
-        budget=llm.AssessmentBudget(max_cost_usd=0.02),
-        config=replace(config, transport=httpx.MockTransport(provider)),
-    ))
+    exporter = InMemorySpanExporter()
+    trace_client = Langfuse(
+        public_key="pk-lf-model-export-test", secret_key="sk-lf-model-export-test",
+        base_url="http://localhost:3000", span_exporter=exporter, tracing_enabled=True,
+    )
+    monkeypatch.setattr(observability, "_configured_client", lambda: trace_client)
+    run = observability.start_run_trace("synthetic-test-thread", mode="assessment")
+    with run.activate(), observability.assessment_span(offline=False):
+        assessment, usage = asyncio.run(llm.assess(
+            {"claim": {"product": "MOTOR", "claimant_statement": "trace privacy canary"}},
+            [{"clause_id": "MOTOR-2.1"}],
+            budget=llm.AssessmentBudget(max_cost_usd=0.02),
+            config=replace(config, transport=httpx.MockTransport(provider)),
+        ))
+        _, offline_usage = asyncio.run(llm.assess(
+            {
+                "claim": {"product": "MOTOR"},
+                "facts": {
+                    "in_policy_period": False, "missing_documents": [], "baggage_delay_hours": 0,
+                },
+            },
+            [{"clause_id": "GEN-1.1"}], provider="offline", config=config,
+        ))
+        _, blocked_usage = asyncio.run(llm.assess(
+            {"claim": {"product": "MOTOR"}}, [],
+            budget=llm.AssessmentBudget(max_cost_usd=0),
+            config=replace(config, transport=httpx.MockTransport(provider)),
+        ))
+    run.finish(status="completed")
+    trace_client.flush()
+
     assert assessment["status"] == "ok"
     assert usage["total_tokens"] == 20
     assert usage["usage_status"] == "measured"
+    assert offline_usage["attempts"] == blocked_usage["attempts"] == 0
+    generation, assessment_span, root = exporter.get_finished_spans()
+    assert generation.name == "llm.provider.complete"
+    assert generation.parent == assessment_span.context
+    assert assessment_span.name == "llm.assessment"
+    assert assessment_span.parent == root.context
+    assert generation.attributes["langfuse.observation.type"] == "generation"
+    assert generation.attributes["langfuse.observation.model.name"] == config.model
+    assert json.loads(generation.attributes["langfuse.observation.usage_details"]) == {
+        "input": 12, "output": 8, "total": 20,
+    }
+    assert json.loads(generation.attributes["langfuse.observation.cost_details"]) == {
+        "total": usage["cost_usd"],
+    }
+    assert json.loads(generation.attributes["langfuse.observation.input"]) == {"model": config.model}
+    assert json.loads(generation.attributes["langfuse.observation.output"]) == {"status": "completed"}
+    assert all("trace privacy canary" not in str(span.attributes)
+               and "Accidental damage is covered." not in str(span.attributes)
+               for span in (generation, assessment_span, root))

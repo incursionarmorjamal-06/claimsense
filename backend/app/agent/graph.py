@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import os
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -21,6 +23,7 @@ from langgraph.types import interrupt
 
 from backend.app.agent import llm, rules
 from backend.app.guards.guardrails import budget_check, budgets, screen_evidence, validate_output
+from backend.app.observability import RetrievalMode, assessment_span, retrieval_span, triage_stage
 from backend.app.retrieval import search_clauses
 from backend.app.retrieval.clauses import load_clauses
 from backend.app.retrieval.embed import EMBEDDING_MODEL, EmbeddingError, configured_model
@@ -173,13 +176,23 @@ async def fraud_check(state: AgentState) -> AgentState:
 async def retrieve_clauses_node(state: AgentState) -> AgentState:
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "retrieve_clauses", "message": "retrieving policy clauses"})
-    claim = state["claim"]
     model = configured_model()
+    offline = model == EMBEDDING_MODEL
+    legacy = offline and state["policy"].get("policy_version") is None
+    ranking: RetrievalMode = "legacy_bm25" if legacy else "bm25" if offline else "hybrid"
+    with retrieval_span(ranking=ranking) as trace:
+        return await _retrieve_clauses(state, model, legacy=legacy, trace=trace)
+
+
+async def _retrieve_clauses(
+    state: AgentState, model: str, *, legacy: bool, trace: dict[str, Any],
+) -> AgentState:
+    claim = state["claim"]
     offline = model == EMBEDDING_MODEL
     query = f"{claim['product']} {claim['claim_type']} coverage exclusion settlement"
     if offline:
         query += f" {state.get('redacted_statement', '')[:600]}"
-    if not offline or state["policy"].get("policy_version") is not None:
+    if not legacy:
         try:
             scope = scope_for_policy(state["policy"])
             if scope.product != claim["product"]:
@@ -197,6 +210,8 @@ async def retrieve_clauses_node(state: AgentState) -> AgentState:
         except (EmbeddingError, RetrievalError, KeyError, ValueError, OSError):
             state["stop_reason"] = ("policy_wording_unavailable" if offline
                                     else "embedding_retrieval_unavailable")
+            trace["output"] = {"status": "failed"}
+            trace.update(level="ERROR", status_message="retrieval_failed")
             return state
         state["retrieved"] = [dict(clause_id=row.clause_id, title=row.title, text=row.text,
                                   score=row.score, policy_version=row.policy_version,
@@ -204,8 +219,9 @@ async def retrieve_clauses_node(state: AgentState) -> AgentState:
         state["retrieved_ids"] = {row.clause_id for row in result.applicable_clauses}
         for hit in result.ranked_hits:
             _emit(state, "evidence", {"clause_id": hit.clause_id, "title": hit.title, "score": hit.score})
+        trace["output"] = {"status": "completed", "hit_count": len(result.ranked_hits)}
         return state
-    # Older offline records can lack a wording revision to scope the vector search.
+    # Older offline records can lack a wording revision to scope the search.
     hits = search_clauses(query, product=claim["product"], k=8, data_dir=DATA_DIR)
     # Always keep the full product + GENERAL clause set retrievable: answers may
     # legitimately cite any of them (GEN-2.2 order, exclusions, settlement).
@@ -222,6 +238,7 @@ async def retrieve_clauses_node(state: AgentState) -> AgentState:
     state["retrieved_ids"] = set(wanted)
     for h in hits[:5]:
         _emit(state, "evidence", {"clause_id": h.clause_id, "title": h.title, "score": h.score})
+    trace["output"] = {"status": "completed", "hit_count": len(hits)}
     return state
 
 
@@ -291,17 +308,30 @@ async def assess(state: AgentState) -> AgentState:
         live_facts = {key: value for key, value in evidence["facts"].items()
                       if key not in {"exclusion_clause", "cover_clause"}}
         assessment_input = {**evidence, "facts": live_facts}
-    out, usage = await llm.assess(
-        assessment_input,
-        state.get("retrieved", []),
-        budget=llm.AssessmentBudget(
-            max_context_chars=budget["max_input_chars"],
-            max_cost_usd=budget["max_cost_usd"],
-        ),
-        config=model_config,
-        provider="offline" if bypass_model else None,
-        attempt_marker=state.get("thread_id"),
-    )
+    with assessment_span(offline=offline_assessment) as trace:
+        out, usage = await llm.assess(
+            assessment_input,
+            state.get("retrieved", []),
+            budget=llm.AssessmentBudget(
+                max_context_chars=budget["max_input_chars"],
+                max_cost_usd=budget["max_cost_usd"],
+            ),
+            config=model_config,
+            provider="offline" if bypass_model else None,
+            attempt_marker=state.get("thread_id"),
+        )
+        status = out.get("status")
+        usage_status = usage.get("usage_status")
+        summary = {
+            "provider_attempted": bool(usage.get("attempts")),
+            "usage_status": usage_status if usage_status in ("offline", "measured") else "unknown",
+            "assessment_status": status if status in (
+                "ok", "budget_exceeded", "invalid_output", "provider_error",
+            ) else "unknown",
+        }
+        trace.update(output=summary, metadata=summary)
+        if status in ("invalid_output", "provider_error"):
+            trace.update(level="ERROR", status_message="assessment_failed")
     state["tokens"] = usage.get("total_tokens")
     state["cost_usd"] = usage.get("cost_usd")
     state["usage_status"] = usage.get("usage_status", "unknown")
@@ -469,6 +499,25 @@ async def halt(state: AgentState) -> AgentState:
 
 # ----------------------------- graph -----------------------------
 
+def _traced_node(name: str, node: Callable[..., Any]) -> Callable[..., Any]:
+    def record_status(trace: dict[str, Any], result: AgentState) -> AgentState:
+        trace["output"] = {"status": "stopped" if result.get("stop_reason") else "completed"}
+        return result
+
+    if inspect.iscoroutinefunction(node):
+        async def run_async(state: AgentState) -> AgentState:
+            with triage_stage(name) as trace:
+                return record_status(trace, await node(state))
+
+        return run_async
+
+    def run_sync(state: AgentState) -> AgentState:
+        with triage_stage(name) as trace:
+            return record_status(trace, node(state))
+
+    return run_sync
+
+
 def build_graph(checkpointer=None, *, read_only=False):
     mcp_read = McpClient(token=os.environ.get("MCP_READ_TOKEN", "dev-read-token"))
     mcp_decide = None if read_only else McpClient(token=os.environ.get("MCP_DECIDE_TOKEN", "dev-decide-token"))
@@ -481,17 +530,17 @@ def build_graph(checkpointer=None, *, read_only=False):
         return await act(s, mcp_decide)
 
     g = StateGraph(AgentState)
-    g.add_node("load_claim", _load)
-    g.add_node("screen_input", screen_input)
-    g.add_node("fraud_check", fraud_check)
+    g.add_node("load_claim", _traced_node("load_claim", _load))
+    g.add_node("screen_input", _traced_node("screen_input", screen_input))
+    g.add_node("fraud_check", _traced_node("fraud_check", fraud_check))
     g.add_node("retrieve_clauses", retrieve_clauses_node)
-    g.add_node("assess", assess)
-    g.add_node("settle", settle_node)
-    g.add_node("validate_output", validate_output_node)
-    g.add_node("approval_gate", approval_gate)
-    g.add_node("act", _act)
-    g.add_node("edit", edit)
-    g.add_node("halt", halt)
+    g.add_node("assess", _traced_node("assess", assess))
+    g.add_node("settle", _traced_node("settle", settle_node))
+    g.add_node("validate_output", _traced_node("validate_output", validate_output_node))
+    g.add_node("approval_gate", _traced_node("approval_gate", approval_gate))
+    g.add_node("act", _traced_node("act", _act))
+    g.add_node("edit", _traced_node("edit", edit))
+    g.add_node("halt", _traced_node("halt", halt))
 
     g.add_edge(START, "load_claim")
     g.add_conditional_edges("load_claim", lambda s: "halt" if s.get("stop_reason") else "screen_input",

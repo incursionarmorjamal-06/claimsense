@@ -22,9 +22,14 @@ from backend.app.approval.service import ReviewError
 from backend.app.auth import AuthReviewer, can_access_claims, get_current_reviewer
 from backend.app.contracts import ApprovalIn, ClaimDetail, ClaimSummary, TriageResult, TriageStatus
 from backend.app.guards.guardrails import screen_claimant_text
-from backend.app.observability import start_run_trace
+from backend.app.observability import RunStatus, start_run_trace
 
 router = APIRouter()
+assessment_router = APIRouter()
+
+
+def evaluation_profile() -> bool:
+    return os.environ.get("CLAIMSENSE_PROFILE", "interactive").lower() == "evaluation"
 
 _mcp_read = McpClient()
 _running: dict[str, asyncio.Task] = {}
@@ -320,25 +325,26 @@ async def _execute(g, thread_id: str, initial: dict | Command | None, *,
             snapshot = await g.aget_state(config)
             seen = len(snapshot.values.get("events", []))
         cancelled = False
-        async for chunk in g.astream(initial, config, stream_mode="updates"):
-            for node, update in chunk.items():
-                if node not in NODE_STATUS:
-                    continue
-                await _publish(thread_id, "status", {"thread_id": thread_id, "node": node,
-                                               "message": NODE_STATUS[node]})
-                events = (update or {}).get("events", [])
-                for entry in events[seen:]:
-                    if entry["event"] in {"evidence", "guard"}:
-                        await _publish(thread_id, entry["event"], entry["data"])
-                seen = max(seen, len(events))
-            if tick is not None:
-                verdict = await tick()
-                if verdict == "cancel":
-                    cancelled = True
-                    break
-                if verdict == "lost":
-                    trace.finish(status="stopped")
-                    return "lease_lost"
+        with trace.activate():
+            async for chunk in g.astream(initial, config, stream_mode="updates"):
+                for node, update in chunk.items():
+                    if node not in NODE_STATUS:
+                        continue
+                    await _publish(thread_id, "status", {"thread_id": thread_id, "node": node,
+                                                   "message": NODE_STATUS[node]})
+                    events = (update or {}).get("events", [])
+                    for entry in events[seen:]:
+                        if entry["event"] in {"evidence", "guard"}:
+                            await _publish(thread_id, entry["event"], entry["data"])
+                    seen = max(seen, len(events))
+                if tick is not None:
+                    verdict = await tick()
+                    if verdict == "cancel":
+                        cancelled = True
+                        break
+                    if verdict == "lost":
+                        trace.finish(status="stopped")
+                        return "lease_lost"
         if cancelled:
             await _publish(thread_id, "done",
                            _halted_done_payload(claim_id or "", thread_id))
@@ -373,8 +379,13 @@ async def _execute(g, thread_id: str, initial: dict | Command | None, *,
             )
         else:
             await _publish(thread_id, "done", result.model_dump())
+        trace_status: RunStatus = "completed"
+        if result.status == "halted":
+            trace_status = "stopped"
+        elif result.status == "awaiting_approval" and snap.next:
+            trace_status = "awaiting_approval"
         trace.finish(
-            status="stopped" if result.status == "halted" else "completed",
+            status=trace_status,
             latency_ms=result.latency_ms,
             tokens=result.tokens,
             cost_usd=result.cost_usd,
@@ -448,9 +459,9 @@ def _stream(thread_id: str, cursor: int = 0, snapshot: dict | None = None) -> St
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-@router.post("/claims/{claim_id}/triage/run", response_model=TriageResult)
+@assessment_router.post("/claims/{claim_id}/triage/run", response_model=TriageResult)
 async def triage_run(claim_id: str, request: Request):
-    if os.environ.get("CLAIMSENSE_PROFILE", "interactive").lower() != "evaluation":
+    if not evaluation_profile():
         raise HTTPException(404, "assessment endpoint unavailable")
     reviewer = await get_current_reviewer(request)
     _require_claim_access(reviewer, claim_id)
@@ -458,7 +469,10 @@ async def triage_run(claim_id: str, request: Request):
     started = time.time()
     trace = start_run_trace(thread_id, mode="assessment")
     try:
-        state = await build_graph(read_only=True).ainvoke({"claim_id": claim_id, "thread_id": thread_id})
+        with trace.activate():
+            state = await build_graph(read_only=True).ainvoke({
+                "claim_id": claim_id, "thread_id": thread_id,
+            })
         claim = state.get("claim")
         claim_version = (
             await _claim_contract_version(claim_id, _source_fingerprint(claim))
@@ -468,6 +482,9 @@ async def triage_run(claim_id: str, request: Request):
     except Exception:
         trace.finish(status="failed")
         raise HTTPException(502, "assessment failed") from None
+    except asyncio.CancelledError:
+        trace.finish(status="stopped")
+        raise
     trace.finish(
         status="stopped" if result.status == "halted" else "completed",
         latency_ms=result.latency_ms,
@@ -729,3 +746,6 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
             _reviewing.discard(thread_id)
     await _launch(request.app.state.graph, thread_id, Command(resume=resume))
     return _stream(thread_id, cursor)
+
+
+router.include_router(assessment_router)

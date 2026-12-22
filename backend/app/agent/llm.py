@@ -24,6 +24,8 @@ from typing import Any, Protocol
 import httpx
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
+from backend.app.observability import model_generation
+
 # Backwards-compatible globals used by the current graph.
 MODEL = os.environ.get("LLM_MODEL", "gpt-4o-mini")
 BASE_URL = os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1")
@@ -786,7 +788,27 @@ async def assess(
     call_started = time.monotonic()
     try:
         assert provider_obj is not None
-        response = await asyncio.wait_for(provider_obj.complete(request), timeout=b.timeout_seconds)
+        with model_generation(model) as generation:
+            response = await asyncio.wait_for(
+                provider_obj.complete(request), timeout=b.timeout_seconds,
+            )
+            prompt_tokens = response.prompt_tokens
+            completion_tokens = response.completion_tokens
+            total_tokens = response.total_tokens
+            if total_tokens is None and prompt_tokens is not None and completion_tokens is not None:
+                total_tokens = prompt_tokens + completion_tokens
+            cost = _cost_usd(cfg, model, prompt_tokens, completion_tokens)
+            usage_details = {
+                key: value for key, value in (
+                    ("input", prompt_tokens), ("output", completion_tokens), ("total", total_tokens),
+                )
+                if type(value) is int and value >= 0
+            }
+            if usage_details:
+                generation["usage_details"] = usage_details
+            if cost is not None and math.isfinite(cost) and cost >= 0:
+                generation["cost_details"] = {"total": cost}
+            generation["output"] = {"status": "completed"}
     except asyncio.CancelledError:
         raise
     except (asyncio.TimeoutError, httpx.TimeoutException):
@@ -814,12 +836,6 @@ async def assess(
         )
 
     elapsed = int((time.monotonic() - call_started) * 1000)
-    prompt_tokens = response.prompt_tokens
-    completion_tokens = response.completion_tokens
-    total_tokens = response.total_tokens
-    if total_tokens is None and prompt_tokens is not None and completion_tokens is not None:
-        total_tokens = prompt_tokens + completion_tokens
-    cost = _cost_usd(cfg, model, prompt_tokens, completion_tokens)
     measured = prompt_tokens is not None and completion_tokens is not None
     usage_status = "measured" if measured else "unknown"
     meta = _metadata(cfg, corpus_revision, provider_name, model, marker, 1, reserved_cost)

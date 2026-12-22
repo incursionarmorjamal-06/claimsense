@@ -63,6 +63,8 @@ secret in `.env` with a distinct value and use 64 hexadecimal characters for
 `sk-lf-` prefixes. Langfuse initializes its local operator and project from
 these settings; keep the operator password private. ClaimSense and Langfuse use
 separate PostgreSQL instances and named volumes.
+Set `LANGFUSE_ENABLED=true` to export from the API, agent worker and payout
+dispatcher.
 
 Optional values:
 
@@ -83,10 +85,22 @@ Never commit `.env`. It is excluded by `.gitignore`.
 
 ```bash
 docker compose config --quiet
-docker compose --profile observability config --quiet
-docker compose --profile observability up --build -d
-docker compose ps
+docker compose --profile observability --profile dispatch config --quiet
+docker compose --profile observability --profile dispatch up --build -d --wait
+docker compose --profile observability --profile dispatch ps --all
 ```
+
+To rebuild all three application images and recreate the full stack while
+preserving named volumes, run:
+
+```bash
+docker compose --profile observability --profile dispatch build --no-cache bootstrap claims-mcp frontend
+docker compose --profile observability --profile dispatch up -d --no-build --force-recreate --wait
+```
+
+Bootstrap, the API and the agent worker share the backend image. The payout
+dispatcher shares the MCP image. Compose recreates PostgreSQL, Redis and
+Langfuse services from their configured images.
 
 Then open http://localhost:5173 for ClaimSense and http://localhost:3000 for
 Langfuse. Sign in to ClaimSense with the local bootstrap account (`admin` /
@@ -97,19 +111,27 @@ and MinIO services. It is not a single container; Langfuse recommends at least
 4 CPU cores and 16 GiB RAM for its Docker Compose deployment. Its services use
 a private network, with the UI and MinIO endpoints published on loopback.
 
-ClaimSense exports only allowlisted run metadata and deterministic evaluation
-scores. It does not export claimant text, claim/person identifiers, policy
-text, prompts, model output or graph state. Set `LANGFUSE_ENABLED=false` to
-disable exporting; Langfuse outages do not block triage. SDK delivery failures
-are logged; local instrumentation/configuration errors are counted in
-`/metrics`.
+Open a new `claimsense-triage` trace in Langfuse. The `llm.assessment` span
+shows whether the adapter attempted a provider call. The
+`llm.provider.complete` generation shows provider-reported tokens and cost
+calculated from the configured price table when available. Offline and
+pre-call budget stops have no generation.
+
+After an approved simulated payout, look for `payout.redis.publish`,
+`payout.redis.pickup` and `payout.redis.ack` on the separate payout-lease
+trace. Pickup shows whether the worker read or reclaimed the stream entry.
+ClaimSense exports allowlisted metadata and evaluation scores. Claimant text,
+claim and person identifiers, policy text, prompts, model output and graph
+state stay out of Langfuse. Set `LANGFUSE_ENABLED=false` to disable export.
+Check logs for SDK delivery failures and `/metrics` for API instrumentation
+and configuration errors.
 
 Useful health checks:
 
 ```bash
 curl -fsS http://localhost:8000/health
 curl -fsS http://localhost:8000/metrics
-curl -fsS http://localhost:5173/api/claims
+curl -fsS http://localhost:5173/api/health
 curl -fsS http://localhost:3000/api/public/health
 ```
 
@@ -121,8 +143,8 @@ PostgreSQL, runtime evidence and the payout simulator use named volumes. Seed
 changes do not replace an imported volume. For a disposable reset:
 
 ```bash
-docker compose --profile observability down --volumes
-docker compose --profile observability up --build -d
+docker compose --profile observability --profile dispatch down --volumes
+docker compose --profile observability --profile dispatch up --build -d --wait
 ```
 
 This deletes local ClaimSense and Langfuse databases, traces and runtime data.
@@ -278,14 +300,14 @@ queries. Runtime embedding requests use the product and claim type plus fixed
 retrieval terms. Claimant statements are excluded from embedding requests.
 
 ```bash
-docker compose --profile dispatch --profile observability up --build -d
+docker compose --profile dispatch --profile observability up --build -d --wait
 docker compose --profile dispatch --profile observability ps
 ```
 
 Sign in, triage the synthetic claim and approve the proposal. The decision
 is recorded first. Watch the payout status until it reads `SUCCEEDED` and
-shows a simulator receipt. Then confirm the triage trace in Langfuse. For a
-key-free rehearsal set `LLM_PROVIDER=offline`,
+shows a simulator receipt. Then confirm the LLM generation and the payout
+stream observations in Langfuse. For a key-free rehearsal set `LLM_PROVIDER=offline`,
 `EMBEDDING_MODEL=hash-embedding-v1`, and leave the key blank.
 
 ## 8. Troubleshooting
