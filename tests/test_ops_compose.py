@@ -23,14 +23,21 @@ def _available_port() -> int:
 
 
 def _compose(project: str, env_file: Path, *args: str, check: bool = True):
-    return subprocess.run(
-        ["docker", "compose", "--project-name", project, "--env-file", str(env_file), *args],
-        cwd=ROOT,
-        check=check,
-        capture_output=True,
-        text=True,
-        timeout=900,
-    )
+    command = ["docker", "compose", "--project-name", project, "--env-file", str(env_file), *args]
+    attempts = 2 if check and "config" in args else 1
+    for attempt in range(attempts):
+        try:
+            return subprocess.run(
+                command,
+                cwd=ROOT,
+                check=check,
+                capture_output=True,
+                text=True,
+                timeout=900,
+            )
+        except subprocess.CalledProcessError:
+            if attempt == attempts - 1:
+                raise
 
 
 def _approval_claim() -> str:
