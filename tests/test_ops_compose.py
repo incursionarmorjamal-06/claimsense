@@ -22,7 +22,10 @@ def _available_port() -> int:
         return sock.getsockname()[1]
 
 
-def _compose(project: str, env_file: Path, *args: str, check: bool = True):
+def _compose(
+    project: str, env_file: Path, *args: str, check: bool = True,
+    env: dict[str, str] | None = None,
+):
     command = ["docker", "compose", "--project-name", project, "--env-file", str(env_file), *args]
     attempts = 2 if check and "config" in args else 1
     for attempt in range(attempts):
@@ -34,6 +37,7 @@ def _compose(project: str, env_file: Path, *args: str, check: bool = True):
                 capture_output=True,
                 text=True,
                 timeout=900,
+                env=env,
             )
         except subprocess.CalledProcessError:
             if attempt == attempts - 1:
@@ -516,9 +520,10 @@ def test_production_compose_uses_separate_runtime_logins_without_seed(tmp_path):
     )
     env_file = tmp_path / "production.env"
     env_file.write_text("".join(f"{name}=test-{name.lower()}\n" for name in names))
+    clean_env = {key: value for key, value in os.environ.items() if key not in names}
     result = _compose(
         "claimsense-production-config", env_file, "-f", "compose.production.yml",
-        "config", "--format", "json", check=False,
+        "config", "--format", "json", check=False, env=clean_env,
     )
     assert result.returncode == 0, result.stderr
     services = json.loads(result.stdout)["services"]
