@@ -294,7 +294,7 @@ def test_approval_binds_reviewer_header_and_streams_result(monkeypatch):
     async def open_journal():
         return journal
 
-    def launch(graph, thread_id, command):
+    async def launch(graph, thread_id, command):
         assert command.resume["approval_id"] == "durable-approval"
         journal.events.append((2, "done", {"status": "recorded"}))
 

@@ -391,9 +391,9 @@ async def _execute(g, thread_id: str, initial: dict | Command | None, *,
         return "cancelled"
 
 
-def _launch(g, thread_id: str, initial: dict | Command | None) -> None:
+async def _launch(g, thread_id: str, initial: dict | Command | None) -> None:
     if jobs.execution_mode() == "queue":
-        asyncio.create_task(_enqueue(thread_id, initial))
+        await _enqueue(thread_id, initial)
         return
     task = asyncio.create_task(_execute(g, thread_id, initial))
     _running[thread_id] = task
@@ -431,7 +431,7 @@ def _stream(thread_id: str, cursor: int = 0, snapshot: dict | None = None) -> St
                     terminal = True
             if terminal:
                 return
-            if thread_id not in _running:
+            if not await run_active(thread_id):
                 async with await _journal() as db:
                     latest_row = await (await db.execute(
                         "SELECT MAX(seq) FROM triage_events WHERE thread_id=%s",
@@ -495,7 +495,7 @@ async def triage_stream(claim_id: str, request: Request, idempotency_key: str = 
                 raise HTTPException(500, "idempotency record unavailable")
             thread_id = existing[0]
     if created:
-        _launch(request.app.state.graph, thread_id, {"claim_id": claim_id, "thread_id": thread_id})
+        await _launch(request.app.state.graph, thread_id, {"claim_id": claim_id, "thread_id": thread_id})
     return _stream(thread_id)
 
 
@@ -633,7 +633,7 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
             and recorded.get("proposal_version") == body.expected_proposal_version
         ):
             if snap.next == ("act",) and not await run_active(thread_id):
-                _launch(g, thread_id, None)
+                await _launch(g, thread_id, None)
             return _stream(thread_id)
     if ((await run_active(thread_id)) or not snap or snap.next != ("approval_gate",)
             or not any(task.interrupts for task in snap.tasks)):
@@ -727,5 +727,5 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
             raise HTTPException(409, "review the current proposal") from None
         finally:
             _reviewing.discard(thread_id)
-    _launch(request.app.state.graph, thread_id, Command(resume=resume))
+    await _launch(request.app.state.graph, thread_id, Command(resume=resume))
     return _stream(thread_id, cursor)
