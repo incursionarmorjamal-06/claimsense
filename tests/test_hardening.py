@@ -175,6 +175,7 @@ def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
             assert backend.commit(first_id, "record_decision", expected_claim_id=claim_id).action_ids
             with psycopg.connect(postgres_url) as db:
                 assert db.execute("SELECT amount FROM payout_outbox").fetchall() == [(1,)]
+                assert db.execute("SELECT status FROM claims WHERE claim_id=%s", (claim_id,)).fetchone() == ("approved",)
 
     async def run():
         async with AsyncPostgresSaver.from_conn_string(postgres_url) as saver:

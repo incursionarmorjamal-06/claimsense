@@ -1,6 +1,7 @@
 """Role-scoped operational dashboards and read-only diagnostics."""
 from __future__ import annotations
 
+import asyncio
 import os
 from datetime import date, datetime, timezone
 from typing import Any
@@ -33,6 +34,25 @@ async def require_debug(request: Request) -> AuthReviewer:
     if not can_debug_runs(reviewer.role):
         raise HTTPException(403, "dev or admin role required")
     return reviewer
+
+
+@router.get("/dev/mcp/tools")
+async def mcp_tools(request: Request):
+    await require_debug(request)
+    try:
+        async with asyncio.timeout(10):
+            tools = await _mcp_read.list_tools()
+    except Exception:
+        raise HTTPException(502, "MCP tool catalog unavailable") from None
+    return [
+        {
+            "name": tool.name,
+            "description": tool.description,
+            "input_schema": tool.inputSchema,
+            "output_schema": tool.outputSchema,
+        }
+        for tool in tools
+    ]
 
 
 def _jsonable(value: Any) -> Any:

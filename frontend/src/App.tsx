@@ -122,7 +122,7 @@ export default function App() {
   const [approval, setApproval] = useState<ApprovalState | null>(null);
   const [deliveryState, setDeliveryState] = useState<string | null>(null);
   const [payoutReceipt, setPayoutReceipt] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { kind: "payout-limit" } | null>(null);
   const [note, setNote] = useState("");
   const [editAmount, setEditAmount] = useState("");
   const [announcement, setAnnouncement] = useState("");
@@ -171,6 +171,21 @@ export default function App() {
       });
     return () => { active = false; };
   }, [claimsVisible, queueAttempt, reviewerId, role, view]);
+
+  useEffect(() => {
+    if (!claimsVisible || !reviewerId || !getStoredToken()) return;
+    let active = true;
+    let pending = false;
+    const timer = window.setInterval(() => {
+      if (pending) return;
+      pending = true;
+      listClaims(reviewerId)
+        .then((items) => { if (active) { setClaims(items); setQueueError(null); } })
+        .catch((e) => { if (active) setQueueError(String(e)); })
+        .finally(() => { pending = false; });
+    }, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [claimsVisible, queueAttempt, reviewerId]);
 
   const payoutActionId = result?.status === "recorded" ? result.action_id : null;
   const payoutClaimId = result?.claim_id;
@@ -284,6 +299,7 @@ export default function App() {
         setResult(data as unknown as TriageResult);
         break;
       case "approval_required":
+        setQueueAttempt((n) => n + 1);
         run.paused = true;
         setApproval({
           threadId: String(data.thread_id ?? ""),
@@ -348,6 +364,7 @@ export default function App() {
         break;
       }
       case "done": {
+        setQueueAttempt((n) => n + 1);
         run.cancellation = null;
         const d = data as unknown as TriageResult;
         setResult((r) => ({ ...(r ?? ({} as TriageResult)), ...d, thread_id: d.thread_id ?? r?.thread_id ?? "" }));
@@ -562,6 +579,16 @@ export default function App() {
     setPhase("submitting");
     setError(null);
     announce(`Submitting ${choice} for proposal v${a.proposalVersion ?? "?"}.`);
+    const timeout = window.setTimeout(() => {
+      if (gen !== genRef.current || ac.signal.aborted) return;
+      ac.abort();
+      submitLock.current = false;
+      setError("Approval is taking longer than expected. Checking the current server state.");
+      setPhase("running");
+      const recovery = new AbortController();
+      abortRef.current = recovery;
+      reloadSnapshot(claimId, gen, recovery.signal);
+    }, 30000);
     submitApproval(a.threadId, claimId, reviewerId ?? "", requestKey,
       {
         choice,
@@ -572,6 +599,7 @@ export default function App() {
       },
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal, runRef.current.cursor)
       .then((res) => {
+        window.clearTimeout(timeout);
         if (ac.signal.aborted || gen !== genRef.current) return;
         submitLock.current = false;
         runRef.current.cursor = res.cursor;
@@ -579,6 +607,7 @@ export default function App() {
         if (res.runId) runRef.current.runId = res.runId;
       })
       .catch((e) => {
+        window.clearTimeout(timeout);
         if (ac.signal.aborted || gen !== genRef.current) return;
         submitLock.current = false;
         if (e instanceof ApiError && e.status === 409) {
@@ -589,7 +618,11 @@ export default function App() {
           announce("Proposal changed. Reloading the current snapshot.");
           reloadSnapshot(claimId, gen, ac.signal);
         } else {
-          setError(String(e));
+          if (e instanceof ApiError && e.status === 422 && e.message === "payout exceeds reviewer limit") {
+            setError({ kind: "payout-limit" });
+          } else {
+            setError(String(e));
+          }
           setPhase("awaiting_approval");
           announce("Approval submission failed.");
         }
@@ -599,10 +632,19 @@ export default function App() {
   const busy = phase === "running" || phase === "cancelling" || phase === "submitting";
   const review = phase === "awaiting_approval" || phase === "submitting" ? approval : null;
   const initialStage = review ? "decision" : result ? "recommendation" : "activity";
-  const statusOptions = [...new Set(claims.map((claim) => claim.status).filter(Boolean))].sort();
+  const selectedStatus = selected
+    ? (claims.find((claim) => claim.claim_id === selected.claim_id)?.status ?? selected.status)
+    : "";
+  const formatStatus = (value: string) =>
+    value.replace(/[_-]+/g, " ")
+      .replace(/\b\w/g, (letter) => letter.toUpperCase())
+      .replace(/\bsiu\b/gi, "SIU");
+  const availableStatuses = new Set(claims.map((claim) => claim.status).filter(Boolean));
+  if (statusFilter !== "all") availableStatuses.add(statusFilter);
+  const statusOptions = [...availableStatuses].sort();
   const normalizedQuery = queueQuery.trim().toLocaleLowerCase();
   const visibleClaims = claims.filter((claim) => {
-    const matchesQuery = [claim.claim_id, claim.product, claim.claim_type, claim.status]
+    const matchesQuery = [claim.claim_id, claim.product, claim.claim_type, claim.status, formatStatus(claim.status)]
       .some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
     return matchesQuery && (statusFilter === "all" || claim.status === statusFilter);
   });
@@ -612,8 +654,6 @@ export default function App() {
       ? Math.max(0, Math.floor((Date.now() - timestamp) / 86400000))
       : null;
   };
-  const formatStatus = (value: string) =>
-    value.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
   const statusClass = (value: string) =>
     value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -696,7 +736,7 @@ export default function App() {
             </p>
 
             {authNotice && <p className="signin-notice" role="status">{authNotice}</p>}
-            {error && <p className="signin-error" role="alert">{error}</p>}
+            {typeof error === "string" && <p className="signin-error" role="alert">{error}</p>}
 
             <form className="signin-form" onSubmit={signIn}>
               <div className="signin-field">
@@ -939,7 +979,7 @@ export default function App() {
             </p>
           </div>
         )}
-        {error && (
+        {typeof error === "string" && (
           <div className="error-banner" role="alert">
             <strong>Unable to complete this action</strong>
             <p>{error}</p>
@@ -952,7 +992,7 @@ export default function App() {
                 <p className="eyebrow">Claim review · {selected.claim_id}</p>
                 <div className="claim-title-line">
                   <h2>{selected.claim_id}</h2>
-                  <span className={`status-pill status-${statusClass(selected.status)}`}>{formatStatus(selected.status)}</span>
+                  <span className={`status-pill status-${statusClass(selectedStatus)}`}>{formatStatus(selectedStatus)}</span>
                 </div>
                 <p className="claim-policy">{selected.product} · {formatStatus(selected.claim_type)} · Policy {selected.policy_number}</p>
               </div>
@@ -1154,6 +1194,12 @@ export default function App() {
                               Reject
                             </button>
                           </div>
+                          {typeof error === "object" && error?.kind === "payout-limit" && (
+                            <div className="error-banner" role="alert">
+                              <strong>Payout exceeds your approval limit</strong>
+                              <p>Ask a reviewer with a sufficient payout limit to approve this proposal.</p>
+                            </div>
+                          )}
                         </li>
                       </ol>
                     ) : <p className="muted-copy">{busy ? "Review controls will appear when a proposal requires approval." : "There is no proposal awaiting approval."}</p>,

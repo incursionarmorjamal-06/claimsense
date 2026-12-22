@@ -118,7 +118,7 @@ def test_empty_claim_scope_lists_nothing_and_denies_claim_and_triage_routes(monk
     assert start.status_code == 403
     assert evaluation.status_code == 404
     assert scoped_evaluation.status_code == 403
-    assert calls == [("list_open_claims", None)]
+    assert calls == [("list_claims", None)]
 
 
 class FakeAuthConnection:

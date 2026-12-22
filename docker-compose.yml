@@ -53,7 +53,7 @@ services:
       DATABASE_URL: postgresql://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/claimsense
       DATA_DIR: /tmp/claimsense-seed
       DATA_SEED: ${DATA_SEED:-42}
-      DATA_CLAIMS: ${DATA_CLAIMS:-60}
+      DATA_CLAIMS: ${DATA_CLAIMS:-5}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-hash-embedding-v1}
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.openai.com/v1}
@@ -73,7 +73,8 @@ services:
         trap 'rm -rf "$$seed_dir"' EXIT
         export DATA_DIR="$$seed_dir"
         python -m db.migrate
-        python scripts/generate_claims_data.py --seed "$${DATA_SEED}" --claims "$${DATA_CLAIMS}" --out "$$seed_dir"
+        python scripts/generate_claims_data.py --seed "$${DATA_SEED}" --claims "$${DATA_CLAIMS}" \
+          --exclude-claim-id CLM-20260004 --out "$$seed_dir"
         python scripts/import_policy.py --data-dir "$$seed_dir" --emit-manifest
         python scripts/import_policy.py --data-dir "$$seed_dir"
         python -c 'import os; from backend.app.persistence.datasets import import_dataset; print(import_dataset(os.environ["DATA_DIR"], os.environ["DATABASE_URL"]))'
@@ -194,6 +195,7 @@ services:
       dockerfile: backend/Dockerfile
     command: ["python", "-m", "backend.app.worker"]
     environment:
+      AGENT_REDIS_URL: redis://:${REDIS_PASSWORD:-claimsense-dispatch-local}@claimsense-redis:6379/0
       DATA_DIR: /data
       DATABASE_URL: postgresql://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/claimsense
       MCP_URL: http://claims-mcp:8001/mcp
@@ -219,6 +221,8 @@ services:
     volumes:
       - runtime-data:/data:ro
     depends_on:
+      claimsense-redis:
+        condition: service_started
       postgres:
         condition: service_healthy
       bootstrap:
@@ -228,6 +232,7 @@ services:
     networks:
       - default
       - langfuse-internal
+      - dispatch-internal
     healthcheck:
       test:
         - CMD
@@ -312,7 +317,6 @@ services:
 
   claimsense-redis:
     image: redis:7
-    profiles: ["dispatch"]
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-claimsense-dispatch-local}", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
     environment:
       REDISCLI_AUTH: ${REDIS_PASSWORD:-claimsense-dispatch-local}

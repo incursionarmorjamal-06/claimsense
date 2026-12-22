@@ -179,3 +179,135 @@ def test_execute_publishes_halted_done_on_cancel(postgres_url):
         assert done[-1][1]["claim_id"] == "C1"
 
     asyncio.run(run())
+
+
+def test_stream_replays_job_after_checkpoint_without_repeating_approval(postgres_url, monkeypatch):
+    from types import SimpleNamespace
+
+    from fakeredis.aioredis import FakeRedis
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.graph import END, START, StateGraph
+    from langgraph.types import interrupt
+    from redis.asyncio import Redis
+    from redis.exceptions import ConnectionError
+
+    from backend.app import triage_stream, worker
+    from backend.app.auth import AuthReviewer
+    from backend.app.routes import triage
+
+    namespace = f"test:triage:{uuid.uuid4().hex}"
+    monkeypatch.setattr(triage_stream, "STREAM", namespace)
+    monkeypatch.setenv("AGENT_EXECUTION", "queue")
+    effects = []
+    fingerprint = "a" * 64
+
+    def load_claim(state):
+        return {**state, "claim": {"claim_version": fingerprint}, "decision": "COVERED"}
+
+    def approval_gate(state):
+        return {**state, "approval": interrupt({"decision": state["decision"]})}
+
+    def act(state):
+        effects.append(state["approval"])
+        return {**state, "act_payload": {"outcome": "recorded"}}
+
+    builder = StateGraph(dict)
+    for node in (load_claim, approval_gate, act):
+        builder.add_node(node.__name__, node)
+    builder.add_edge(START, "load_claim")
+    builder.add_edge("load_claim", "approval_gate")
+    builder.add_edge("approval_gate", "act")
+    builder.add_edge("act", END)
+    graph = builder.compile(checkpointer=InMemorySaver())
+
+    async def reviewer(_request):
+        return AuthReviewer(
+            reviewer_id="handler", organization="Aster", role="reviewer",
+            enabled=True, claim_ids=frozenset({"C1"}),
+            action_kinds=frozenset({"record_decision"}), payout_limit=500000,
+        )
+
+    monkeypatch.setattr(triage, "get_current_reviewer", reviewer)
+
+    async def unavailable(_job_id):
+        raise ConnectionError("redis unavailable")
+
+    async def exercise(redis):
+        stream = triage_stream.TriageStream(redis, "test-consumer")
+        await stream.ensure_group()
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(graph=graph)))
+        response = await triage.triage_stream("C1", request, "same-key")
+        await triage.triage_stream("C1", request, "same-key")
+        with pytest.raises(ConnectionError):
+            await jobs.dispatch_batch(unavailable, retry_seconds=30)
+        await jobs.dispatch_batch(stream.publish, retry_seconds=30)
+        [(_, fields)] = await redis.xrange(namespace)
+        assert set(fields) == {"job_id"}
+        [start] = [entry async for entry in stream.deliver(1000)]
+        assert await worker._handle(graph, "start-worker", start[1])
+        await stream.acknowledge(start[0])
+        frames = "".join([frame async for frame in response.body_iterator])
+        assert "event: approval_required" in frames
+        async with await jobs._connect() as db:
+            rows = await (await db.execute(
+                "SELECT thread_id, publish_attempts FROM triage_jobs"
+            )).fetchall()
+        [(thread_id, attempts)] = rows
+        assert attempts == 2
+        state = await graph.aget_state({"configurable": {"thread_id": thread_id}})
+        checkpoint = state.config["configurable"]["checkpoint_id"]
+        await jobs.enqueue(thread_id, "resume", {"resume": {"approve": True}}, checkpoint=checkpoint)
+
+        # Simulate an entry lost from Redis before delivery. Reconcile from the
+        # committed intent, then deliver the replacement.
+        await jobs.dispatch_batch(stream.publish, retry_seconds=30)
+        [lost] = await redis.xrange(namespace)
+        await redis.xdel(namespace, lost[0])
+        await jobs.dispatch_batch(stream.publish, retry_seconds=0)
+        [resume] = [entry async for entry in stream.deliver(1000)]
+
+        finish = worker._finish
+
+        async def crash_before_commit(*args, **kwargs):
+            raise ConnectionError("completion transaction unavailable")
+
+        monkeypatch.setattr(worker, "_finish", crash_before_commit)
+        assert not await worker._handle(graph, "crashed-worker", resume[1])
+        assert effects == [{"approve": True}]
+        async with await jobs._connect() as db:
+            await db.execute(
+                "UPDATE triage_jobs SET lease_until=clock_timestamp() WHERE job_id=%s",
+                (resume[1],),
+            )
+        monkeypatch.setattr(worker, "_finish", finish)
+        replacement_worker = triage_stream.TriageStream(redis, "replacement")
+        [pending] = [entry async for entry in replacement_worker.deliver(0)]
+        assert pending == resume
+        assert await worker._handle(graph, "replacement", pending[1])
+        await replacement_worker.acknowledge(pending[0])
+        # A second delivery after durable completion must also be acknowledged.
+        await stream.publish(resume[1])
+        [duplicate] = [entry async for entry in stream.deliver(1000)]
+        assert await worker._handle(graph, "duplicate-worker", duplicate[1])
+        await stream.acknowledge(duplicate[0])
+        assert await redis.xlen(namespace) == 0
+        assert effects == [{"approve": True}]
+        async with await jobs._connect() as db:
+            events = await (await db.execute(
+                """SELECT event FROM triage_events WHERE event IN ('done', 'approval_required')
+                   ORDER BY seq"""
+            )).fetchall()
+        assert events == [("approval_required",), ("done",)]
+
+    async def run():
+        redis_url = os.environ.get("TEST_REDIS_URL")
+        client = Redis.from_url(redis_url, decode_responses=True) if redis_url else FakeRedis(
+            decode_responses=True
+        )
+        async with client:
+            try:
+                await exercise(client)
+            finally:
+                await client.delete(namespace)
+
+    asyncio.run(run())

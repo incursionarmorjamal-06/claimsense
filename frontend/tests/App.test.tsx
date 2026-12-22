@@ -109,6 +109,28 @@ describe("App", () => {
     expect(localStorage.getItem("claimsense_access_token")).toBeNull();
   });
 
+  it("shows the live MCP tool catalog and schemas in the dev workspace", async () => {
+    localStorage.setItem("claimsense_role", "dev");
+    const { calls } = mockFetch(baseRoutes((url) => url === "/api/dev/mcp/tools"
+      ? jsonResponse([
+        { name: "get_claim", description: "Return screened claim evidence.",
+          input_schema: { required: ["claim_id"] }, output_schema: { type: "object" } },
+        { name: "record_decision", description: "Commit a reviewed decision.",
+          input_schema: { required: ["claim_id", "approval_id"] }, output_schema: null },
+      ])
+      : undefined));
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "MCP tools (2)" })).toBeInTheDocument();
+    expect(screen.getByText("record_decision")).toBeInTheDocument();
+    await user.click(screen.getByText("get_claim"));
+    expect(screen.getByText("get_claim").closest("details")).toHaveAttribute("open");
+    expect(screen.getByRole("heading", { name: "Output schema" })).toBeVisible();
+    expect(calls.find((call) => call.url === "/api/dev/mcp/tools")?.headers.Authorization)
+      .toBe("Bearer test-token");
+  });
+
   it("lands leaders on the ROI dashboard after sign-in", async () => {
     localStorage.clear();
     mockFetch(baseRoutes((url, init) => {
@@ -276,6 +298,34 @@ describe("App", () => {
     expect(screen.queryByRole("button", { name: /C2/ })).not.toBeInTheDocument();
   });
 
+  it("updates the queue and claim header to Needs Info after triage", async () => {
+    const triage = new FakeStream();
+    let status = "open";
+    mockFetch(baseRoutes((url) => {
+      if (url === "/api/claims") return jsonResponse([{ ...claimSummary, status }, claim2Summary]);
+      if (url === "/api/claims/C1/triage") return sseResponse(triage);
+      return undefined;
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+
+    await openClaim(user);
+    expect(screen.getAllByText("Open", { selector: ".status-pill" })).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Start triage" }));
+    status = "needs_info";
+    triage.push(sseFrame("C1.1", "done", triageResultData({
+      decision: "NEEDS_INFO", status: "info_requested", payout_amount: 0,
+    })));
+    triage.close();
+
+    await waitFor(() => {
+      expect(screen.getAllByText("Needs Info", { selector: ".status-pill" })).toHaveLength(2);
+    });
+    await user.selectOptions(screen.getByLabelText("Filter by status"), "needs_info");
+    expect(screen.getByRole("button", { name: /C1/ })).toHaveTextContent("Needs Info");
+    expect(screen.queryByRole("button", { name: /C2/ })).not.toBeInTheDocument();
+  });
+
   it("shows a queue load error and retries the request", async () => {
     let attempts = 0;
     const route = baseRoutes();
@@ -356,6 +406,43 @@ describe("App", () => {
     approve.push(approvalFrame(4, 3));
     approve.close();
     expect(await screen.findByText(/Proposal v3 under review/)).toBeInTheDocument();
+  });
+
+  it("shows the payout limit error below the approval buttons and clears it on retry", async () => {
+    const triage = new FakeStream();
+    const approve = new FakeStream();
+    let submissions = 0;
+    mockFetch(baseRoutes((url) => {
+      if (url === "/api/claims/C1/triage") return sseResponse(triage);
+      if (url === "/api/approvals/t1") {
+        submissions += 1;
+        if (submissions === 1) {
+          return jsonResponse({ detail: "payout exceeds reviewer limit" }, 422);
+        }
+        return sseResponse(approve);
+      }
+      return undefined;
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await openClaim(user);
+    await startTriage(user, triage);
+
+    const approveButton = screen.getByRole("button", { name: "Approve" });
+    await user.click(approveButton);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Payout exceeds your approval limit");
+    expect(alert).toHaveTextContent("Ask a reviewer with a sufficient payout limit to approve this proposal.");
+    expect(approveButton.parentElement?.nextElementSibling).toBe(alert);
+    expect(approveButton).toBeEnabled();
+    expect(screen.queryByText("Unable to complete this action")).not.toBeInTheDocument();
+
+    await user.click(approveButton);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    approve.push(doneFrame(4));
+    approve.close();
+    expect(await screen.findByText("Run finished")).toBeInTheDocument();
   });
 
   it("reloads the authorized snapshot after a stale-review conflict", async () => {

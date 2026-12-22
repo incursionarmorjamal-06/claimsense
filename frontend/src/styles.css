@@ -454,10 +454,14 @@ h3 { font-size: 16px; line-height: 1.35; }
 }
 
 .status-pill { color: #395249; background: #e8efeb; }
-.status-open, .status-processing, .status-running, .status-in-progress { color: var(--blue); background: var(--blue-wash); }
-.status-awaiting-approval, .status-needs-info, .status-needs-review, .status-pending { color: var(--amber); background: var(--amber-wash); }
-.status-covered, .status-recorded, .status-done, .status-approved { color: #206044; background: #e0f2e7; }
-.status-not-covered, .status-refer-siu, .status-rejected, .status-error, .status-failed { color: var(--red); background: var(--red-wash); }
+.status-open, .status-processing, .status-running, .status-in-progress,
+.status-payout-in-progress { color: var(--blue); background: var(--blue-wash); }
+.status-awaiting-approval, .status-approval-required, .status-needs-info, .status-needs-review,
+.status-pending, .status-payout-pending, .status-payout-unconfirmed { color: var(--amber); background: var(--amber-wash); }
+.status-covered, .status-recorded, .status-done, .status-approved,
+.status-payout-sent { color: #206044; background: #e0f2e7; }
+.status-not-covered, .status-refer-siu, .status-siu-required, .status-rejected,
+.status-error, .status-failed, .status-payout-failed { color: var(--red); background: var(--red-wash); }
 
 .queue-message, .queue-error {
   margin: 12px;
@@ -830,6 +834,13 @@ h3 { font-size: 16px; line-height: 1.35; }
 .breakdown-list span { color: #394b44; font-weight: 650; }
 .breakdown-list strong { color: var(--ink); font-size: 12px; }
 .diagnostic-controls .claim-actions { display: grid; grid-template-columns: minmax(160px, 1fr) auto minmax(160px, 1fr) auto auto; align-items: end; }
+.mcp-catalog { margin-top: 14px; }
+.mcp-tools { list-style: none; padding: 0; margin: 12px 0 0; }
+.mcp-tools li { border-top: 1px solid var(--line); padding: 12px 0; }
+.mcp-tools summary { cursor: pointer; overflow-wrap: anywhere; }
+.mcp-tools summary code { font-weight: 700; }
+.mcp-tools summary span { display: block; margin: 4px 0 0 17px; }
+.mcp-tools h4 { margin: 12px 0 0; }
 .diagnostic-field { min-width: 0; }
 .diagnostic-json {
   max-height: 520px;

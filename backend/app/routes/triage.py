@@ -85,17 +85,74 @@ def _require_claim_access(reviewer: AuthReviewer, claim_id: str) -> None:
 
 # ----------------------------- queue & detail -----------------------------
 
+async def _display_claim_statuses(statuses: dict[str, str]) -> dict[str, str]:
+    claim_ids = [claim_id for claim_id, status in statuses.items() if status in ("open", "approved")]
+    if not claim_ids:
+        return statuses
+    async with await _journal() as db:
+        assessments = await (await db.execute(
+            """SELECT DISTINCT ON (s.claim_id) s.claim_id,
+                     CASE WHEN e.payload->>'status' = 'awaiting_approval' AND EXISTS (
+                         SELECT 1 FROM triage_events terminal
+                         WHERE terminal.thread_id = e.thread_id AND terminal.seq > e.seq
+                           AND (terminal.event = 'error' OR
+                                (terminal.event = 'done' AND terminal.payload->>'status' = 'halted'))
+                     ) THEN NULL ELSE e.payload->>'status' END
+               FROM triage_starts s
+               JOIN triage_events e ON e.thread_id = s.thread_id
+               JOIN api_claim_versions v ON v.claim_id = s.claim_id
+               WHERE s.claim_id = ANY(%s)
+                 AND e.event IN ('decision', 'done')
+                 AND e.payload->'claim_version' = to_jsonb(v.version)
+               ORDER BY s.claim_id, e.seq DESC""",
+            (claim_ids,),
+        )).fetchall()
+        outcomes = await (await db.execute(
+            """SELECT DISTINCT ON (o.claim_id) o.claim_id, o.payload->>'decision', p.delivery_state
+               FROM outcomes o
+               JOIN claims c ON c.claim_id = o.claim_id AND c.claim_version = o.claim_version
+               LEFT JOIN payout_outbox p ON p.action_id = o.action_id
+               WHERE o.claim_id = ANY(%s)
+               ORDER BY o.claim_id, o.recorded_at DESC""",
+            (claim_ids,),
+        )).fetchall()
+    assessment_badges = {
+        "awaiting_approval": "approval_required",
+        "info_requested": "needs_info",
+        "referred": "siu_required",
+        "rejected": "rejected",
+    }
+    payout_badges = {
+        "PENDING": "payout_pending",
+        "IN_FLIGHT": "payout_in_progress",
+        "SUCCEEDED": "payout_sent",
+        "UNKNOWN": "payout_unconfirmed",
+        "FAILED": "payout_failed",
+    }
+    display = dict(statuses)
+    for claim_id, status in assessments:
+        if statuses[claim_id] == "open" and status in assessment_badges:
+            display[claim_id] = assessment_badges[status]
+    for claim_id, decision, delivery_state in outcomes:
+        display[claim_id] = ("not_covered" if decision == "NOT_COVERED"
+                             else payout_badges.get(delivery_state, "approved"))
+    return display
+
+
 @router.get("/claims", response_model=list[ClaimSummary])
 async def list_claims(request: Request):
     reviewer = await get_current_reviewer(request)
     if not can_access_claims(reviewer.role):
         return []
-    rows = await _mcp_read.call("list_open_claims")
+    rows = await _mcp_read.call("list_claims")
     if reviewer.role != "admin":
         rows = [row for row in rows if row.get("claim_id") in reviewer.claim_ids]
-    return [ClaimSummary(**{k: r.get(k) for k in
-            ("claim_id", "product", "claim_type", "claimed_amount",
-             "incident_date", "reported_date", "status")}) for r in rows]
+    statuses = await _display_claim_statuses({r["claim_id"]: r["status"] for r in rows})
+    return [ClaimSummary(
+        **{k: r.get(k) for k in ("claim_id", "product", "claim_type", "claimed_amount",
+                                "incident_date", "reported_date")},
+        status=statuses[r["claim_id"]],
+    ) for r in rows]
 
 
 @router.get("/claims/{claim_id}", response_model=ClaimDetail)
@@ -109,10 +166,12 @@ async def get_claim(claim_id: str, request: Request):
         raise HTTPException(404, "claim unavailable")
     g = screen_claimant_text(claim.get("claimant_statement", ""))
     claim_version = await _claim_contract_version(claim_id, _source_fingerprint(claim))
+    statuses = await _display_claim_statuses({claim_id: claim["status"]})
     return ClaimDetail(
         **{k: claim.get(k) for k in
            ("claim_id", "product", "claim_type", "claimed_amount",
-            "incident_date", "reported_date", "status")},
+            "incident_date", "reported_date")},
+        status=statuses[claim_id],
         claim_version=claim_version,
         policy_number=policy["policy_number"],
         documents_received=claim.get("documents_received", []),
@@ -302,17 +361,30 @@ async def _latest_thread_proposal_version(thread_id: str) -> int | None:
     return int(row[0]) if row is not None else None
 
 
-async def _publish(thread_id: str, event: str, payload: dict) -> None:
-    async with await _journal() as db:
-        # Serialize sequence allocation for this run through commit.
-        await db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                         (f"triage-events:{thread_id}",))
+async def _write_events(db: AsyncConnection, thread_id: str, events: list[tuple[str, dict]]) -> None:
+    # Serialize sequence allocation for this run through commit.
+    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                     (f"triage-events:{thread_id}",))
+    for event, payload in events:
         await db.execute("INSERT INTO triage_events (thread_id,event,payload) VALUES (%s,%s,%s)",
                          (thread_id, event, Jsonb(payload)))
 
 
+async def _publish(thread_id: str, event: str, payload: dict) -> None:
+    async with await _journal() as db:
+        await _write_events(db, thread_id, [(event, payload)])
+
+
 async def _execute(g, thread_id: str, initial: dict | Command | None, *,
-                   tick=None, claim_id: str | None = None) -> str:
+                   tick=None, claim_id: str | None = None, finish=None,
+                   checkpoint_only: bool = False) -> str:
+    async def conclude(events: list[tuple[str, dict]]) -> None:
+        if finish is not None:
+            await finish(events)
+        else:
+            async with await _journal() as db:
+                await _write_events(db, thread_id, events)
+
     config = {"configurable": {"thread_id": thread_id}}
     started = time.time()
     trace = start_run_trace(thread_id, mode="interactive")
@@ -325,29 +397,30 @@ async def _execute(g, thread_id: str, initial: dict | Command | None, *,
             snapshot = await g.aget_state(config)
             seen = len(snapshot.values.get("events", []))
         cancelled = False
-        with trace.activate():
-            async for chunk in g.astream(initial, config, stream_mode="updates"):
-                for node, update in chunk.items():
-                    if node not in NODE_STATUS:
-                        continue
-                    await _publish(thread_id, "status", {"thread_id": thread_id, "node": node,
-                                                   "message": NODE_STATUS[node]})
-                    events = (update or {}).get("events", [])
-                    for entry in events[seen:]:
-                        if entry["event"] in {"evidence", "guard"}:
-                            await _publish(thread_id, entry["event"], entry["data"])
-                    seen = max(seen, len(events))
-                if tick is not None:
-                    verdict = await tick()
-                    if verdict == "cancel":
-                        cancelled = True
-                        break
-                    if verdict == "lost":
-                        trace.finish(status="stopped")
-                        return "lease_lost"
+        if not checkpoint_only:
+            options = {"durability": "sync"} if finish is not None else {}
+            with trace.activate():
+                async for chunk in g.astream(initial, config, stream_mode="updates", **options):
+                    for node, update in chunk.items():
+                        if node not in NODE_STATUS:
+                            continue
+                        await _publish(thread_id, "status", {"thread_id": thread_id, "node": node,
+                                                       "message": NODE_STATUS[node]})
+                        events = (update or {}).get("events", [])
+                        for entry in events[seen:]:
+                            if entry["event"] in {"evidence", "guard"}:
+                                await _publish(thread_id, entry["event"], entry["data"])
+                        seen = max(seen, len(events))
+                    if tick is not None:
+                        verdict = await tick()
+                        if verdict == "cancel":
+                            cancelled = True
+                            break
+                        if verdict == "lost":
+                            trace.finish(status="stopped")
+                            return "lease_lost"
         if cancelled:
-            await _publish(thread_id, "done",
-                           _halted_done_payload(claim_id or "", thread_id))
+            await conclude([("done", _halted_done_payload(claim_id or "", thread_id))])
             trace.finish(status="stopped")
             return "cancelled"
         snap = await g.aget_state(config)
@@ -369,16 +442,17 @@ async def _execute(g, thread_id: str, initial: dict | Command | None, *,
             snap.values, thread_id, started,
             claim_version=claim_version, proposal_version=proposal_version,
         )
-        await _publish(thread_id, "decision", result.model_dump())
+        final_events = [("decision", result.model_dump())]
         if result.status == "awaiting_approval" and snap.next:
             if claim_version is None or proposal_version is None:
                 raise RuntimeError("approval version mapping unavailable")
-            await _publish(
-                thread_id, "approval_required",
+            final_events.append((
+                "approval_required",
                 _approval_payload(snap.values, thread_id, claim_version, proposal_version),
-            )
+            ))
         else:
-            await _publish(thread_id, "done", result.model_dump())
+            final_events.append(("done", result.model_dump()))
+        await conclude(final_events)
         trace_status: RunStatus = "completed"
         if result.status == "halted":
             trace_status = "stopped"
@@ -394,10 +468,14 @@ async def _execute(g, thread_id: str, initial: dict | Command | None, *,
         return "completed"
     except Exception:
         trace.finish(status="failed")
+        if finish is not None:
+            raise
         await _publish(thread_id, "error", {"thread_id": thread_id, "message": "triage failed"})
         return "failed"
     except asyncio.CancelledError:
         trace.finish(status="stopped")
+        if finish is not None:
+            raise
         await _publish(thread_id, "error", {"thread_id": thread_id, "message": "triage cancelled"})
         return "cancelled"
 
@@ -499,10 +577,14 @@ async def triage_run(claim_id: str, request: Request):
 async def triage_stream(claim_id: str, request: Request, idempotency_key: str = Header(min_length=1, max_length=128)):
     reviewer = await get_current_reviewer(request)
     _require_claim_access(reviewer, claim_id)
+    queued = jobs.execution_mode() == "queue"
     async with await _journal() as db:
         thread_id = new_thread_id()
-        created = (await db.execute("INSERT INTO triage_starts VALUES (%s,%s,%s) ON CONFLICT (claim_id, request_key) DO NOTHING",
-                                    (claim_id, idempotency_key, thread_id))).rowcount
+        created = (await db.execute(
+            """INSERT INTO triage_starts (claim_id, request_key, thread_id)
+               VALUES (%s,%s,%s) ON CONFLICT (claim_id, request_key) DO NOTHING""",
+            (claim_id, idempotency_key, thread_id),
+        )).rowcount
         if not created:
             existing = await (await db.execute(
                 "SELECT thread_id FROM triage_starts WHERE claim_id=%s AND request_key=%s",
@@ -511,7 +593,11 @@ async def triage_stream(claim_id: str, request: Request, idempotency_key: str = 
             if existing is None:
                 raise HTTPException(500, "idempotency record unavailable")
             thread_id = existing[0]
-    if created:
+        if created and queued:
+            await jobs.enqueue(thread_id, "start", {
+                "input": {"claim_id": claim_id, "thread_id": thread_id},
+            }, db=db)
+    if created and not queued:
         await _launch(request.app.state.graph, thread_id, {"claim_id": claim_id, "thread_id": thread_id})
     return _stream(thread_id)
 
@@ -652,7 +738,8 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
             if snap.next == ("act",) and not await run_active(thread_id):
                 await _launch(g, thread_id, None)
             return _stream(thread_id)
-    if ((await run_active(thread_id)) or not snap or snap.next != ("approval_gate",)
+    queued = jobs.execution_mode() == "queue"
+    if (not snap or snap.next != ("approval_gate",)
             or not any(task.interrupts for task in snap.tasks)):
         raise HTTPException(409, "review the current proposal")
     checkpoint_id = snap.config["configurable"].get("checkpoint_id")
@@ -715,8 +802,6 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
     if cursor_row is None:
         raise HTTPException(500, "event cursor unavailable")
     cursor = cursor_row[0]
-    if await run_active(thread_id) or thread_id in _reviewing:
-        raise HTTPException(409, "review already processing")
     resume: dict[str, object] = {
         "approve": body.choice != "reject",
         "reviewer": body.reviewer_id,
@@ -725,6 +810,17 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
         "claim_version": current_claim_version,
         "proposal_version": proposal_version,
     }
+    if queued and await jobs.resume_exists(thread_id, checkpoint_id, resume):
+        return _stream(thread_id, cursor)
+    if await run_active(thread_id) or thread_id in _reviewing:
+        raise HTTPException(409, "review already processing")
+
+    def enqueue_approval(db, approval_id: str) -> None:
+        db.execute(jobs.INSERT_JOB, (
+            thread_id, "resume", Jsonb({"resume": {**resume, "approval_id": approval_id}}),
+            checkpoint_id,
+        ))
+
     if body.choice == "approve":
         screened_note = screen_claimant_text(body.note)
         if not screened_note.allowed or screened_note.codes:
@@ -739,12 +835,19 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
                 stage_approval, os.environ["DATABASE_URL"], result, checkpoint_id,
                 current_fingerprint, reviewer.reviewer_id, reviewer.organization,
                 int(os.environ.get("APPROVAL_TTL_SECONDS", "300")),
+                **({"enqueue": enqueue_approval} if queued else {}),
             )
         except (ReviewError, UniqueViolation):
             raise HTTPException(409, "review the current proposal") from None
         finally:
             _reviewing.discard(thread_id)
-    await _launch(request.app.state.graph, thread_id, Command(resume=resume))
+    elif queued:
+        try:
+            await jobs.enqueue(thread_id, "resume", {"resume": resume}, checkpoint=checkpoint_id)
+        except UniqueViolation:
+            raise HTTPException(409, "review already processing") from None
+    if not queued:
+        await _launch(request.app.state.graph, thread_id, Command(resume=resume))
     return _stream(thread_id, cursor)
 
 

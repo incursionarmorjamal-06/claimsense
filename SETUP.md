@@ -38,8 +38,8 @@ Set these required Compose values:
 | Variable | Purpose |
 | --- | --- |
 | `POSTGRES_PASSWORD` | PostgreSQL superuser password for the Compose database |
-| `MCP_READ_TOKEN` | `list_open_claims`, `get_claim`, `get_policy`, `get_claim_history` |
-| `MCP_DECIDE_TOKEN` | Approved `record_decision` and `issue_payout` actions |
+| `MCP_READ_TOKEN` | `list_open_claims`, `list_claims`, `get_claim`, `get_policy`, `get_claim_history` |
+| `MCP_DECIDE_TOKEN` | Approved `record_decision` actions |
 | `MCP_DOCUMENT_TOKEN` | Document-request tool |
 | `MCP_SIU_TOKEN` | SIU-referral tool |
 | `MCP_PAYOUT_TOKEN` | Payout dispatcher tool |
@@ -75,7 +75,7 @@ Optional values:
 | `LLM_BASE_URL` | provider default | OpenAI-compatible provider base URL |
 | `MAX_COST_USD_PER_CLAIM` | `0.02` | Per-run model cost budget |
 | `DATA_SEED` | `42` | Synthetic fixture seed |
-| `DATA_CLAIMS` | `60` | Synthetic fixture count |
+| `DATA_CLAIMS` | `5` | Initial synthetic claims for Docker Compose |
 | `API_PUBLISHED_PORT` | `8000` | Host API port |
 | `FRONTEND_PUBLISHED_PORT` | `5173` | Host frontend port |
 
@@ -205,12 +205,49 @@ npm run dev
 
 Local development defaults to `AGENT_EXECUTION=inline`, which executes the
 graph inside the API process, so the worker terminal is optional. Set
-`AGENT_EXECUTION=queue` only when also running `backend.app.worker`; queued
-runs wait in PostgreSQL until a worker claims them.
+`AGENT_EXECUTION=queue` when running `backend.app.worker`. Both Compose
+stacks set `AGENT_REDIS_URL` for the worker. For a standalone Redis worker,
+set that variable to your Redis URL. Committed jobs wait in PostgreSQL
+during a Redis outage and are republished when Redis returns. Inspect pending
+rows, `created_at`, `publish_attempts`, `published_at` and `last_error` in
+`triage_jobs` when investigating backlog. Inspect the `triage-workers` group
+on `claimsense:triage` for unacknowledged deliveries.
+
+To roll back delivery, stop all Redis triage workers, then run the worker
+with `AGENT_REDIS_URL` unset or empty. The worker will drain durable job rows
+by polling PostgreSQL. Keep the API in queue mode and keep migrations applied
+so in-flight jobs and approval checkpoints remain available.
 
 The frontend development server runs at http://localhost:5173 and expects the
 API through the Nginx proxy only in the Docker frontend. For direct local Vite
 development, configure or adjust the frontend API base and proxy as needed.
+
+### Inspect MCP tools
+
+Open **Dev diagnostics → MCP tools** to see the live catalog and expand each
+tool's schemas. To run calls in the standalone MCP Inspector, the local
+Uvicorn command above already binds the MCP endpoint to loopback. For a
+local Docker stack, start Compose with the Inspector override to publish the
+same endpoint to your machine:
+
+```bash
+docker compose -f docker-compose.yml -f compose.inspector.yml up -d --wait
+```
+
+Using a Node.js version supported by the [official MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector), run `npx @modelcontextprotocol/inspector` and open the URL it prints. Add
+`http://127.0.0.1:8001/mcp` as a Streamable HTTP server and set its
+`Authorization` header to `Bearer <MCP_READ_TOKEN>` using the value from your
+local fixture environment. Connect and open **Tools** to see the live catalog
+and schemas. Start with `list_open_claims`, then use a claim from your
+`MCP_READ_CLAIM_IDS` grant to check `get_claim`, `get_policy`, and
+`get_claim_history`.
+
+Each tool enforces its own scope when called. Use a disposable database for
+write checks and choose the matching local token from the table above.
+`record_decision` requires a matching approval, `issue_payout` requires an active
+payout lease, and `request_documents` and `refer_to_siu` currently return
+`policy_disabled` after approval validation. Inspector can persist custom
+headers in its local catalog. Use fixture credentials there.
 
 ## 5. Generate and evaluate data
 
@@ -279,14 +316,15 @@ LLM_PROVIDER=openai-compatible
 LLM_MODEL=gpt-4o-mini
 EMBEDDING_MODEL=text-embedding-3-small
 LANGFUSE_ENABLED=true
-MCP_READ_CLAIM_IDS=CLM-20260004
-AUTH_BOOTSTRAP_CLAIM_IDS=CLM-20260004
+MCP_READ_CLAIM_IDS=CLM-20260003
+AUTH_BOOTSTRAP_CLAIM_IDS=CLM-20260003
 AUTH_BOOTSTRAP_PAYOUT_LIMIT=1000000
 ```
 
-Fill the OpenAI key locally. With the default seed and claim count,
-`CLM-20260004` is the clean synthetic case for rehearsing the live model.
-The key-free Compose smoke test uses `CLM-20260003`. When selecting another chat model, use one that supports strict
+Fill the OpenAI key locally. Compose omits `CLM-20260004` from new fixtures
+and generates a replacement to preserve the requested count. The key-free
+Compose smoke test uses `CLM-20260003` with the default seed. When selecting
+another chat model, use one that supports strict
 structured outputs on Chat Completions. Unless the selected model has
 bundled pricing, set both `LLM_INPUT_USD_PER_1M` and
 `LLM_OUTPUT_USD_PER_1M` from your provider's rates so the budget check can

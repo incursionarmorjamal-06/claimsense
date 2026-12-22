@@ -5,6 +5,7 @@ import type {
   AdminUserInput,
   AppRole,
   ClaimDiagnostics,
+  McpTool,
   RoiDashboard,
   RunDiagnostics,
   StuckDiagnostics,
@@ -16,6 +17,7 @@ import {
   getRoiDashboard,
   getRunDiagnostics,
   getStuckDiagnostics,
+  listMcpTools,
   listUsers,
   updateUser,
 } from "./api";
@@ -225,6 +227,68 @@ export function LeaderDashboard({
   );
 }
 
+function McpToolCatalog({ reviewerId }: { reviewerId: string }) {
+  const [tools, setTools] = useState<McpTool[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [request, setRequest] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listMcpTools(reviewerId, controller.signal).then(
+      (catalog) => {
+        if (!controller.signal.aborted) setTools(catalog);
+      },
+      (failure) => {
+        if (!controller.signal.aborted) setError(String(failure));
+      },
+    );
+    return () => controller.abort();
+  }, [reviewerId, request]);
+
+  const loading = tools === null && error === null;
+  const refresh = () => {
+    setTools(null);
+    setError(null);
+    setRequest((previous) => previous + 1);
+  };
+
+  return (
+    <section className="surface-card mcp-catalog" aria-labelledby="mcp-tools-title">
+      <div className="card-heading">
+        <h3 id="mcp-tools-title">MCP tools{tools && ` (${tools.length})`}</h3>
+        <button type="button" className="button button-secondary" onClick={refresh} disabled={loading}>
+          {error ? "Retry" : "Refresh tools"}
+        </button>
+      </div>
+      {loading && <p role="status">Loading MCP tools…</p>}
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {tools?.length === 0 && <p>The MCP server returned no tools.</p>}
+      {tools && tools.length > 0 && (
+        <ul className="mcp-tools">
+          {tools.map((tool) => (
+            <li key={tool.name}>
+              <details>
+                <summary>
+                  <code>{tool.name}</code>
+                  {tool.description && <span>{tool.description}</span>}
+                </summary>
+                <h4>Input schema</h4>
+                <pre className="diagnostic-json">{JSON.stringify(tool.input_schema, null, 2)}</pre>
+                {tool.output_schema && (
+                  <>
+                    <h4>Output schema</h4>
+                    <pre className="diagnostic-json">{JSON.stringify(tool.output_schema, null, 2)}</pre>
+                  </>
+                )}
+              </details>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function DevConsole({
   reviewerId, role, activeView, onNavigate, onSignOut,
 }: DashboardProps) {
@@ -317,6 +381,8 @@ export function DevConsole({
           <pre className="diagnostic-json">{JSON.stringify(detail, null, 2)}</pre>
         </section>
       )}
+
+      <McpToolCatalog key={reviewerId} reviewerId={reviewerId} />
     </WorkspaceShell>
   );
 }

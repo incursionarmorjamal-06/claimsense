@@ -674,3 +674,19 @@ export async function getStuckDiagnostics(reviewerId: string): Promise<StuckDiag
   if (!r.ok) throw await readError(r, true);
   return r.json();
 }
+
+export interface McpTool {
+  name: string;
+  description: string | null;
+  input_schema: Record<string, unknown>;
+  output_schema: Record<string, unknown> | null;
+}
+
+export async function listMcpTools(reviewerId: string, signal: AbortSignal): Promise<McpTool[]> {
+  const r = await fetch(`${API}/dev/mcp/tools`, {
+    headers: requesterHeaders(reviewerId),
+    signal,
+  });
+  if (!r.ok) throw await readError(r, true);
+  return r.json();
+}

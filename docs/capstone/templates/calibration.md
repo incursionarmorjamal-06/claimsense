@@ -68,8 +68,12 @@ Recalibrated by Jamal on 2026-12-22 after the issue #24 scope decision. The chan
 
 1. **Schedule:** brief dates were 21–22 Dec; today is 22 Dec — code freeze unconfirmed. Task sizing assumes this stays open until the team confirms a window.
 2. **Rubric authority:** working scorecard is from the brief screenshot weights; confirm organizers haven't issued a different one.
-3. **Stretch triage:** judge, multi-replica workflow execution and full VM drill remain gated on committed work; do not cannibalize scored deliverables. Redis is approved only as optional payout transport, with recovery checks still required.
+3. **Stretch triage:** judge, multi-replica workflow execution and full VM drill remain gated on committed work; do not cannibalize scored deliverables. At the issue #24 checkpoint, Redis was approved as optional payout transport, with recovery checks still required.
 4. **Risk:** ground-truth leakage check and unseen-seed drop are hard fail conditions; retrieval must not silently reintroduce GT access.
 5. **Risk:** Postgres migration touches checkpoints, outbox and retrieval simultaneously — sequence migrations behind interface tests and keep the offline fallback working throughout.
 6. **Risk:** App-owned JWT is demo-only; localStorage token handling and bootstrap credentials are not production identity controls. Keep the stack loopback-bound and fail closed on missing/empty reviewer scope.
 7. **Risk:** Red-team probes found format-variant PII and a missed instruction phrase. Resolve and retest these before claiming zero leakage or injection resistance.
+
+The interactive triage Redis transport was approved separately in
+[TDD 11](../tdd/11-redis-triage-dispatch.md). It promotes interactive start
+and approval resume delivery without changing the payout transport or scoring.

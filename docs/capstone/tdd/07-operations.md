@@ -21,6 +21,8 @@ From a clean clone, run `docker compose config --quiet`, `docker compose up --bu
 
 ## Build and failure boundaries
 
-Use repository-root build contexts for shared modules. Run database readiness → 03 migration → 02 policy manifest/import → 03 dataset import → private MCP and API readiness → frontend. Start the 03C dispatcher with a separate command and credential. Give the isolated evaluation profile read-only mounts and roles. Keep customer and label files outside runtime images and mounts. Run non-root services, pin dependencies and tag images by commit. CI checks Python tests, frontend tests and build, schema compatibility, secret and fixture isolation, and a key-free Compose smoke run.
+Use repository-root build contexts for shared modules. Run database readiness → 03 migration → 02 policy manifest/import → 03 dataset import → private MCP and API readiness → frontend. Run the
+[TDD 11 triage worker](11-redis-triage-dispatch.md) with access to PostgreSQL,
+MCP and the private application Redis service. Start the 03C dispatcher with a separate command and credential. Give the isolated evaluation profile read-only mounts and roles. Keep customer and label files outside runtime images and mounts. Run non-root services, pin dependencies and tag images by commit. CI checks Python tests, frontend tests and build, schema compatibility, secret and fixture isolation, and a key-free Compose smoke run.
 
 Inject migration failure and verify readiness stays closed. Stop dispatch before rollback, reconcile UNKNOWN rows before reactivation and retain the prior compatible image. Capture /health, /readyz and /metrics plus a replay after restart. R7 owns the release record and timed demo rehearsal with all six presenters.

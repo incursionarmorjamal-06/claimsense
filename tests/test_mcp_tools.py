@@ -110,11 +110,22 @@ def test_credentials_must_be_explicit_and_distinct(tmp_path):
         create_server(tokens=dict.fromkeys(TOKENS, "same"), evidence=evidence)
 
 
+def test_all_claims_includes_approved_without_expanding_scope(tmp_path):
+    (tmp_path / "claims.json").write_text(json.dumps([
+        {"claim_id": "C1", "status": "approved"},
+        {"claim_id": "C2", "status": "open"},
+    ]))
+    evidence = ClaimEvidence(tmp_path, frozenset({"C1"}))
+    assert evidence.open_claims() == []
+    assert evidence.all_claims() == [{"claim_id": "C1", "status": "approved"}]
+
+
 def test_reads_are_scoped_and_projected(mcp_client):
     client, _, _ = mcp_client
     assert call(client, "get_claim", {"claim_id": "C1"}, None) == 401
     listed = call(client, "list_open_claims", {})["structuredContent"]["result"]
     assert [row["claim_id"] for row in listed] == ["C1"]
+    assert [row["claim_id"] for row in call(client, "list_claims", {})["structuredContent"]["result"]] == ["C1"]
     claim = call(client, "get_claim", {"claim_id": "C1"})["structuredContent"]
     assert claim["vehicle"] == {"age_years": 2}
     assert claim["claimant_statement"] == "Contact me at [EMAIL]"

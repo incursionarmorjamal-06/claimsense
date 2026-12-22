@@ -62,6 +62,12 @@ def test_claim_detail_resolves_policy_from_claim_id_and_screens_bindings(monkeyp
 
     monkeypatch.setattr(triage, "_claim_contract_version", contract_version)
 
+    async def display_claim_statuses(statuses):
+        assert statuses == {"C1": "open"}
+        return {"C1": "approval_required"}
+
+    monkeypatch.setattr(triage, "_display_claim_statuses", display_claim_statuses)
+
     async def current_reviewer(_request):
         return AuthReviewer(
             "handler", "Aster", "reviewer", True, frozenset({"C1"}),
@@ -77,6 +83,7 @@ def test_claim_detail_resolves_policy_from_claim_id_and_screens_bindings(monkeyp
     ]
     assert detail.policy_number == "P1"
     assert detail.claim_version == 7
+    assert detail.status == "approval_required"
     assert detail.policy == {
         "product": "MOTOR",
         "inception_date": "2026-01-01",

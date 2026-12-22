@@ -1,5 +1,21 @@
 const API = "/api";
-const REVIEWER = "mobile";
+let reviewer = "";
+let token = "";
+
+export async function login(reviewerId: string, password: string): Promise<void> {
+  const response = await fetch(`${API}/auth/login`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reviewer_id: reviewerId, password }),
+  });
+  if (!response.ok) throw await readError(response);
+  const result = await response.json();
+  reviewer = result.reviewer_id;
+  token = result.access_token;
+}
+
+function authHeaders(): Record<string, string> {
+  return { "X-Reviewer-ID": reviewer, Authorization: `Bearer ${token}` };
+}
 
 export interface IntakePayload {
   product: "MOTOR" | "HOME" | "TRAVEL";
@@ -73,7 +89,7 @@ export interface ClaimStatus {
 
 export async function getClaimStatus(claimId: string): Promise<ClaimStatus> {
   const r = await fetch(`${API}/intake/claims/${encodeURIComponent(claimId)}/status`, {
-    headers: { "X-Reviewer-ID": REVIEWER },
+    headers: authHeaders(),
   });
   if (!r.ok) throw await readError(r);
   return r.json();
@@ -82,7 +98,7 @@ export async function getClaimStatus(claimId: string): Promise<ClaimStatus> {
 export async function createClaim(payload: IntakePayload): Promise<IntakeResult> {
   const r = await fetch(`${API}/intake/claims`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Reviewer-ID": REVIEWER },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify(payload),
   });
   if (!r.ok) throw await readError(r);
@@ -123,7 +139,7 @@ export async function streamTriage(
   const r = await fetch(`${API}/claims/${encodeURIComponent(claimId)}/triage`, {
     method: "POST",
     headers: {
-      "X-Reviewer-ID": REVIEWER,
+      ...authHeaders(),
       "Idempotency-Key": crypto.randomUUID(),
     },
     signal,

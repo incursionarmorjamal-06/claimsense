@@ -14,12 +14,17 @@ import inspect
 import json
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+from mcp.types import PaginatedRequestParams, Tool
 
 from backend.app.agent import llm, rules
 from backend.app.guards.guardrails import budget_check, budgets, screen_evidence, validate_output
@@ -47,28 +52,40 @@ class McpClient:
         self.url = url or os.environ.get("MCP_URL", "http://localhost:8001/mcp")
         self.token = token or os.environ.get("MCP_READ_TOKEN", "dev-read-token")
 
-    async def call(self, tool: str, args: dict | None = None) -> Any:
-        from mcp import ClientSession
-        from mcp.client.streamable_http import streamablehttp_client
+    @asynccontextmanager
+    async def _session(self) -> AsyncIterator[ClientSession]:
         headers = {"Authorization": f"Bearer {self.token}"}
         async with streamablehttp_client(self.url, headers=headers) as (r, w, _):
-            async with ClientSession(r, w) as s:
-                await s.initialize()
-                res = await s.call_tool(tool, args or {})
-                if res.isError:
-                    raise RuntimeError(f"mcp tool {tool} failed: {res.content}")
-                if res.structuredContent is not None:
-                    sc = res.structuredContent
-                    if isinstance(sc, dict) and set(sc) == {"result"}:
-                        return sc["result"]
-                    return sc
-                for block in res.content:
-                    text = getattr(block, "text", "")
-                    try:
-                        return json.loads(text)
-                    except Exception:
-                        return text
-                return None
+            async with ClientSession(r, w) as session:
+                await session.initialize()
+                yield session
+
+    async def list_tools(self) -> list[Tool]:
+        async with self._session() as session:
+            page = await session.list_tools()
+            tools = list(page.tools)
+            while page.nextCursor is not None:
+                page = await session.list_tools(params=PaginatedRequestParams(cursor=page.nextCursor))
+                tools.extend(page.tools)
+            return tools
+
+    async def call(self, tool: str, args: dict | None = None) -> Any:
+        async with self._session() as session:
+            res = await session.call_tool(tool, args or {})
+            if res.isError:
+                raise RuntimeError(f"mcp tool {tool} failed: {res.content}")
+            if res.structuredContent is not None:
+                sc = res.structuredContent
+                if isinstance(sc, dict) and set(sc) == {"result"}:
+                    return sc["result"]
+                return sc
+            for block in res.content:
+                text = getattr(block, "text", "")
+                try:
+                    return json.loads(text)
+                except Exception:
+                    return text
+            return None
 
 
 # ----------------------------- state -----------------------------
@@ -286,7 +303,8 @@ def _build_assessment_messages(evidence: dict[str, Any]) -> list[dict[str, str]]
     ]
 
 
-async def assess(state: AgentState) -> AgentState:
+async def assess(state: AgentState, *,
+                 reserve_assessment: Callable[[str], Awaitable[bool]] | None = None) -> AgentState:
     """One structured-output LLM call (offline: deterministic fallback)."""
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "assess", "message": "assessing coverage"})
@@ -305,6 +323,10 @@ async def assess(state: AgentState) -> AgentState:
     )
     assessment_input = evidence
     if not offline_assessment:
+        if reserve_assessment is not None and not await reserve_assessment(state["thread_id"]):
+            state["stop_reason"] = "assessment_budget_unavailable"
+            _emit(state, "guard", {"code": state["stop_reason"]})
+            return state
         live_facts = {key: value for key, value in evidence["facts"].items()
                       if key not in {"exclusion_clause", "cover_clause"}}
         assessment_input = {**evidence, "facts": live_facts}
@@ -518,7 +540,7 @@ def _traced_node(name: str, node: Callable[..., Any]) -> Callable[..., Any]:
     return run_sync
 
 
-def build_graph(checkpointer=None, *, read_only=False):
+def build_graph(checkpointer=None, *, read_only=False, reserve_assessment=None):
     mcp_read = McpClient(token=os.environ.get("MCP_READ_TOKEN", "dev-read-token"))
     mcp_decide = None if read_only else McpClient(token=os.environ.get("MCP_DECIDE_TOKEN", "dev-decide-token"))
 
@@ -534,7 +556,9 @@ def build_graph(checkpointer=None, *, read_only=False):
     g.add_node("screen_input", _traced_node("screen_input", screen_input))
     g.add_node("fraud_check", _traced_node("fraud_check", fraud_check))
     g.add_node("retrieve_clauses", retrieve_clauses_node)
-    g.add_node("assess", _traced_node("assess", assess))
+    assess_node = (partial(assess, reserve_assessment=reserve_assessment)
+                   if reserve_assessment is not None else assess)
+    g.add_node("assess", _traced_node("assess", assess_node))
     g.add_node("settle", _traced_node("settle", settle_node))
     g.add_node("validate_output", _traced_node("validate_output", validate_output_node))
     g.add_node("approval_gate", _traced_node("approval_gate", approval_gate))
