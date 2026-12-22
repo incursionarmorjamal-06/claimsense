@@ -238,7 +238,11 @@ async def replay(claim_id: str, thread_id: str, last_event_id: str = Header(defa
                           (claim_id, thread_id, idempotency_key))).fetchone():
             raise HTTPException(404, "unknown run")
         owner, _, seq = last_event_id.partition(".")
-        cursor = int(seq) if owner == thread_id and seq.isascii() and seq.isdecimal() and len(seq) < 19 else None
+        cursor = None
+        if owner == thread_id and seq.isascii() and seq.isdecimal() and len(seq) <= 19:
+            value = int(seq)
+            if 0 < value <= 2**63 - 1:
+                cursor = value
         if cursor is not None and not await (await db.execute(
                 "SELECT 1 FROM triage_events WHERE seq=%s AND thread_id=%s", (cursor, thread_id))).fetchone():
             cursor = None
@@ -264,10 +268,11 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
                   idempotency_key: str = Header(min_length=1, max_length=128),
                   reviewer_id: str | None = Header(default=None, alias="X-Reviewer-ID")):
     reviewers = os.environ.get("SIMULATED_REVIEWER_IDS", "handler").split(",")
-    if reviewer_id is not None and reviewer_id != body.reviewer:
+    if reviewer_id is None:
+        raise HTTPException(403, "reviewer identity required")
+    if reviewer_id != body.reviewer:
         raise HTTPException(403, "reviewer identity mismatch")
-    reviewer = reviewer_id if reviewer_id is not None else body.reviewer
-    if reviewer not in {reviewer.strip() for reviewer in reviewers if reviewer.strip()}:
+    if reviewer_id not in {reviewer.strip() for reviewer in reviewers if reviewer.strip()}:
         raise HTTPException(403, "unknown reviewer")
     async with await _journal() as db:
         if not await (await db.execute("SELECT 1 FROM triage_starts WHERE thread_id=%s AND request_key=%s",

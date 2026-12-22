@@ -45,6 +45,12 @@ export interface StreamEvent {
   data: Record<string, unknown>;
 }
 
+export interface ReplaySnapshot {
+  thread_id: string;
+  watermark: number;
+  events: { seq: number; event: string; data: StreamEvent["data"] }[];
+}
+
 const API = "/api";
 
 export async function listClaims(): Promise<ClaimSummary[]> {
@@ -69,6 +75,7 @@ async function streamEvents(
   signal?: AbortSignal,
   threadId?: string,
   after = "",
+  reviewerId?: string,
 ): Promise<void> {
   let cursor = after;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -79,7 +86,9 @@ async function streamEvents(
       const res = await fetch(reconnect ? `${API}/claims/${claimId}/events/${threadId}` : url, {
         method: reconnect ? "GET" : "POST",
         headers: { "Content-Type": "application/json", Accept: "text/event-stream",
-          "Idempotency-Key": requestKey, ...(cursor ? { "Last-Event-ID": cursor } : {}) },
+          "Idempotency-Key": requestKey,
+          ...(reviewerId ? { "X-Reviewer-ID": reviewerId } : {}),
+          ...(cursor ? { "Last-Event-ID": cursor } : {}) },
         body: !reconnect && body ? JSON.stringify(body) : undefined,
         signal,
       });
@@ -104,12 +113,15 @@ async function streamEvents(
           }));
           const payload = fields.get("data");
           const id = fields.get("id") ?? "";
-          if (!payload || !id || id === cursor) continue;
           const event = fields.get("event") ?? "message";
+          if (!payload || !id || (id === cursor && event !== "snapshot")) continue;
           const data = JSON.parse(payload);
           cursor = id;
           threadId = id.split(".")[0];
-          finished = ["done", "error", "approval_required"].includes(event);
+          const lastEvent = event === "snapshot"
+            ? (data as ReplaySnapshot).events.at(-1)?.event
+            : event;
+          finished = ["done", "error", "approval_required"].includes(lastEvent ?? "");
           onEvent({ id, event, data });
         }
       }
@@ -130,5 +142,5 @@ export function startTriage(claimId: string, requestKey: string,
 export function submitApproval(threadId: string, claimId: string, requestKey: string, payload: {
   approve: boolean; reviewer: string; proposal_version: string; claim_version: string; note?: string; payout_override?: number | null;
 }, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, after?: string) {
-  return streamEvents(`${API}/approvals/${threadId}`, payload, requestKey, claimId, onEvent, signal, threadId, after);
+  return streamEvents(`${API}/approvals/${threadId}`, payload, requestKey, claimId, onEvent, signal, threadId, after, payload.reviewer);
 }

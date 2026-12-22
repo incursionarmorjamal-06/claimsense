@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClaimDetail, ClaimSummary, StreamEvent, TriageResult } from "./api";
+import type { ClaimDetail, ClaimSummary, ReplaySnapshot, StreamEvent, TriageResult } from "./api";
 import { getClaim, listClaims, startTriage, submitApproval } from "./api";
 
 type Phase = "idle" | "running" | "awaiting_approval" | "done" | "error";
@@ -26,9 +26,22 @@ export default function App() {
   const push = useCallback((kind: string, text: string) =>
     setLog((l) => [...l.slice(-200), { kind, text }]), []);
 
-  const handleEvent = useCallback((ev: StreamEvent) => {
+  const handleEvent = useCallback(function applyEvent(ev: StreamEvent) {
     switch (ev.event) {
+      case "snapshot": {
+        const snapshot = ev.data as unknown as ReplaySnapshot;
+        setLog([]);
+        setResult(null);
+        setApproval(null);
+        setError(null);
+        setPhase("running");
+        for (const { event, data } of snapshot.events) {
+          applyEvent({ id: ev.id, event, data });
+        }
+        break;
+      }
       case "status":
+        setPhase("running");
         push("status", `${ev.data.node}: ${ev.data.message}`);
         break;
       case "evidence":

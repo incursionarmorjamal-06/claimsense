@@ -109,7 +109,9 @@ def test_missing_cursor_returns_consistent_snapshot(monkeypatch):
     assert len(frames) == 1
 
 
-@pytest.mark.parametrize("cursor", ["other-thread.2", "thread-1.2"])
+@pytest.mark.parametrize("cursor", [
+    "other-thread.2", "thread-1.2", "thread-1.invalid", "thread-1.9223372036854775808",
+])
 def test_foreign_or_expired_cursor_falls_back_to_snapshot(monkeypatch, cursor):
     journal = FakeJournal([
         (5, "status", {"node": "start"}),
@@ -156,8 +158,8 @@ def test_valid_cursor_replays_only_subsequent_frames(monkeypatch):
 def test_last_event_id_header_reconnects_over_http(monkeypatch):
     journal = FakeJournal([
         (1, "status", {"node": "start"}),
-        (2, "evidence", {"count": 2}),
-        (3, "done", {"status": "assessed"}),
+        (10**18, "evidence", {"count": 2}),
+        (10**18 + 1, "done", {"status": "assessed"}),
     ])
     app = FastAPI()
     app.include_router(triage.router)
@@ -171,14 +173,14 @@ def test_last_event_id_header_reconnects_over_http(monkeypatch):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             return await client.get(
                 "/claims/claim-1/events/thread-1",
-                headers={"Idempotency-Key": "key-1", "Last-Event-ID": "thread-1.2"},
+                headers={"Idempotency-Key": "key-1", "Last-Event-ID": f"thread-1.{10**18}"},
             )
 
     response = asyncio.run(exercise())
     assert response.status_code == 200
     frames = _frames(response.text)
     assert len(frames) == 1
-    assert frames[0].startswith("id: thread-1.3\n")
+    assert frames[0].startswith(f"id: thread-1.{10**18 + 1}\n")
     assert _event(frames[0]) == ("done", {"status": "assessed"})
 
 
@@ -231,13 +233,17 @@ def test_approval_binds_reviewer_header_and_streams_result(monkeypatch):
     monkeypatch.setattr(triage, "_journal", open_journal)
     monkeypatch.setattr(triage, "_launch", launch)
     monkeypatch.setattr(triage, "_running", {})
+    monkeypatch.setenv("SIMULATED_REVIEWER_IDS", "handler")
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             endpoint = "/approvals/thread-1"
             payload = {"approve": True, "reviewer": "handler", "proposal_version": "proposal-1",
                        "claim_version": "claim-version-1"}
-            headers = {"Idempotency-Key": "key-1", "X-Reviewer-ID": "other"}
+            headers = {"Idempotency-Key": "key-1"}
+            missing = await client.post(endpoint, headers=headers, json=payload)
+            assert missing.status_code == 403
+            headers["X-Reviewer-ID"] = "other"
             denied = await client.post(endpoint, headers=headers, json=payload)
             assert denied.status_code == 403
             headers["X-Reviewer-ID"] = "handler"
