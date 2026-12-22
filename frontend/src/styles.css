@@ -31,3 +31,15 @@ button.danger { background: #a33; }
 button:disabled { opacity: .5; cursor: default; }
 .approval pre { background: #0d1119; padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; }
 .error { color: #ff8080; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.claim-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.claim-list li { margin: 0; }
+.field { display: block; margin-top: 10px; font-size: 13px; color: #8b93a7; }
+.field textarea, .field input { display: block; width: 100%; margin-top: 4px; background: #0d1119; color: #e6e9f0; border: 1px solid #232a3a; border-radius: 6px; padding: 8px; font: inherit; }
+.citations { margin: 8px 0; }
+.citation { background: #0d1119; border: 1px solid #232a3a; border-radius: 6px; padding: 8px 10px; margin: 6px 0; }
+.citation summary { cursor: pointer; color: #9db8ff; font-size: 13px; }
+.citation p { font-size: 13px; margin: 6px 0 2px; }
+.flags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.badge.flag { background: #4a2c2c; color: #ff9d9d; }
+.payout { background: #0d1119; border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
