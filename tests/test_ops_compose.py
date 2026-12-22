@@ -22,7 +22,7 @@ def _available_port() -> int:
         return sock.getsockname()[1]
 
 
-def _compose(project: str, env_file: Path, *args: str, check: bool = True):
+def _compose(project: str, env_file: Path, *args: str, check: bool = True, env: dict | None = None):
     return subprocess.run(
         ["docker", "compose", "--project-name", project, "--env-file", str(env_file), *args],
         cwd=ROOT,
@@ -30,6 +30,7 @@ def _compose(project: str, env_file: Path, *args: str, check: bool = True):
         capture_output=True,
         text=True,
         timeout=900,
+        env=env,
     )
 
 
@@ -501,9 +502,10 @@ def test_production_compose_uses_separate_runtime_logins_without_seed(tmp_path):
     )
     env_file = tmp_path / "production.env"
     env_file.write_text("".join(f"{name}=test-{name.lower()}\n" for name in names))
+    clean_env = {key: value for key, value in os.environ.items() if key not in names}
     services = json.loads(_compose(
         "claimsense-production-config", env_file, "-f", "compose.production.yml",
-        "config", "--format", "json",
+        "config", "--format", "json", env=clean_env,
     ).stdout)["services"]
     assert set(services) == {"agent-worker", "backend", "claims-mcp", "dispatcher", "frontend", "redis"}
     assert {name for name, service in services.items() if service.get("ports")} == {"frontend"}
