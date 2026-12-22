@@ -136,30 +136,32 @@ def postgres_url(monkeypatch):
             admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(identifier))
 
 
-def test_decision_and_payout_intent_commit_once(postgres_url):
+def test_decision_tool_denies_writes_without_the_approval_service(postgres_url):
     import psycopg
-    from fastmcp import Client
+    from starlette.testclient import TestClient
 
-    from mcp_server import server
+    from mcp_server.server import CREDENTIALS, ClaimEvidence, create_server
 
-    claim = json.loads((server.DATA_DIR / "claims.json").read_text())[0]
-    payload = {"claim_id": claim["claim_id"], "claim_version": server._version(claim),
-               "decision": "COVERED", "primary_clause": "GEN-2.2", "payout_amount": 5000,
-               "approved_by": "handler", "idempotency_key": "approved-action"}
-
-    async def exercise():
-        scopes = server._scopes.set({"claims:decide"})
-        try:
-            async with Client(server.mcp) as client:
-                first = await client.call_tool("record_decision", payload)
-                repeated = await client.call_tool("record_decision", payload)
-                assert first.structured_content["duplicate"] is False
-                assert repeated.structured_content["duplicate"] is True
-        finally:
-            server._scopes.reset(scopes)
-
-    asyncio.run(exercise())
+    claim = json.loads((Path(graph.DATA_DIR) / "claims.json").read_text())[0]
+    tokens = {key: f"fixture-{scope}" for key, scope in CREDENTIALS.items()}
+    evidence = ClaimEvidence(Path(graph.DATA_DIR), frozenset({claim["claim_id"]}))
+    server = create_server(tokens=tokens, evidence=evidence)
+    with TestClient(server.http_app(path="/mcp", stateless_http=True, json_response=True)) as client:
+        response = client.post("/mcp", headers={
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {tokens['MCP_DECIDE_TOKEN']}",
+        }, json={
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "record_decision", "arguments": {
+                "claim_id": claim["claim_id"], "approval_id": "approval-unavailable",
+            }},
+        })
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["isError"]
+    assert json.loads(result["content"][0]["text"]) == {
+        "code": "approval_service_unavailable", "retryable": True,
+    }
     with psycopg.connect(postgres_url) as db:
-        assert db.execute("SELECT action_id FROM outcomes").fetchall() == [("approved-action",)]
-        assert db.execute("SELECT action_id, amount, state FROM payout_intents").fetchall() == [
-            ("approved-action", 5000, "PENDING")]
+        assert db.execute("SELECT action_id FROM outcomes").fetchall() == []
+        assert db.execute("SELECT action_id FROM payout_intents").fetchall() == []
