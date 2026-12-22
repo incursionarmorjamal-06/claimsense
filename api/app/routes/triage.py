@@ -9,14 +9,16 @@ from datetime import datetime, timezone
 from typing import AsyncIterator
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from psycopg import AsyncConnection
-from psycopg.types.json import Jsonb
 from fastapi.responses import StreamingResponse
 from langgraph.types import Command
+from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
 
 from api.app.agent.graph import McpClient, build_graph, new_thread_id
-from api.app.contracts import ApprovalIn, ClaimDetail, ClaimSummary, TriageResult
+from api.app.auth import AuthReviewer, get_current_reviewer
+from api.app.contracts import ApprovalIn, ClaimDetail, ClaimSummary, TriageResult, TriageStatus
 from api.app.guards.guardrails import screen_claimant_text
+from api.app.observability import start_run_trace
 
 router = APIRouter()
 
@@ -32,28 +34,39 @@ def _sse(event: str, data: dict, cursor: str) -> str:
     return f"id: {cursor}\nevent: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+def _require_claim_access(reviewer: AuthReviewer, claim_id: str) -> None:
+    if claim_id not in reviewer.claim_ids:
+        raise HTTPException(403, "claim not authorized")
+
+
 # ----------------------------- queue & detail -----------------------------
 
 @router.get("/claims", response_model=list[ClaimSummary])
-async def list_claims():
+async def list_claims(request: Request):
+    reviewer = await get_current_reviewer(request)
     rows = await _mcp_read.call("list_open_claims")
+    rows = [row for row in rows if row.get("claim_id") in reviewer.claim_ids]
     return [ClaimSummary(**{k: r.get(k) for k in
             ("claim_id", "product", "claim_type", "claimed_amount",
              "incident_date", "reported_date", "status")}) for r in rows]
 
 
 @router.get("/claims/{claim_id}", response_model=ClaimDetail)
-async def get_claim(claim_id: str):
+async def get_claim(claim_id: str, request: Request):
+    reviewer = await get_current_reviewer(request)
+    _require_claim_access(reviewer, claim_id)
     try:
         claim = await _mcp_read.call("get_claim", {"claim_id": claim_id})
         policy = await _mcp_read.call("get_policy", {"claim_id": claim_id})
     except Exception:
         raise HTTPException(404, "claim unavailable")
     g = screen_claimant_text(claim.get("claimant_statement", ""))
+    claim_version = await _claim_contract_version(claim_id, _source_fingerprint(claim))
     return ClaimDetail(
         **{k: claim.get(k) for k in
            ("claim_id", "product", "claim_type", "claimed_amount",
             "incident_date", "reported_date", "status")},
+        claim_version=claim_version,
         policy_number=policy["policy_number"],
         documents_received=claim.get("documents_received", []),
         claimant_statement=g.text,
@@ -78,12 +91,20 @@ NODE_STATUS = {
 }
 
 
-def _result_from_state(state: dict, thread_id: str, started: float) -> TriageResult:
-    status_map = {
+def _result_from_state(
+    state: dict,
+    thread_id: str,
+    started: float,
+    *,
+    claim_version: int | None = None,
+    proposal_version: int | None = None,
+) -> TriageResult:
+    status_map: dict[str, TriageStatus] = {
         "COVERED": "awaiting_approval", "NOT_COVERED": "awaiting_approval",
         "NEEDS_INFO": "info_requested", "REFER_SIU": "referred",
     }
     outcome = (state.get("act_payload") or {}).get("outcome")
+    status: TriageStatus
     if state.get("stop_reason") == "rejected_by_handler":
         status = "rejected"
     elif state.get("stop_reason"):
@@ -101,7 +122,12 @@ def _result_from_state(state: dict, thread_id: str, started: float) -> TriageRes
     else:
         status = status_map.get(state.get("decision", ""), "awaiting_approval")
     return TriageResult(
-        claim_id=state["claim_id"], decision=state.get("decision", "NEEDS_INFO"),
+        claim_id=state["claim_id"], run_id=thread_id,
+        claim_version=claim_version,
+        proposal_version=proposal_version,
+        action_id=state.get("action_id"),
+        delivery_state=state.get("delivery_state"),
+        decision=state.get("decision", "NEEDS_INFO"),
         payout_amount=int(state.get("payout_amount", 0) or 0),
         primary_clause=state.get("primary_clause", ""),
         cited_clauses=state.get("cited_clauses", []),
@@ -115,12 +141,14 @@ def _result_from_state(state: dict, thread_id: str, started: float) -> TriageRes
         latency_ms=int((time.time() - started) * 1000))
 
 
-def _approval_payload(state: dict, thread_id: str, version: str) -> dict:
+def _approval_payload(
+    state: dict, thread_id: str, claim_version: int, proposal_version: int
+) -> dict:
     return {
         "thread_id": thread_id,
         "action": "record_decision",
-        "proposal_version": version,
-        "claim_version": state["claim"].get("claim_version"),
+        "proposal_version": proposal_version,
+        "claim_version": claim_version,
         "payload": {
             "claim_id": state["claim_id"], "decision": state.get("decision"),
             "payout_amount": state.get("payout_amount", 0),
@@ -134,9 +162,97 @@ async def _journal() -> AsyncConnection:
     return await AsyncConnection.connect(os.environ["DATABASE_URL"])
 
 
-def _configured_reviewers() -> set[str]:
-    return {reviewer.strip() for reviewer in os.environ.get(
-        "SIMULATED_REVIEWER_IDS", "handler").split(",") if reviewer.strip()}
+def _source_fingerprint(claim: dict) -> str:
+    fingerprint = claim.get("claim_version")
+    if not isinstance(fingerprint, str) or not fingerprint:
+        raise HTTPException(502, "claim version unavailable")
+    return fingerprint
+
+
+async def _claim_contract_version(claim_id: str, fingerprint: str) -> int:
+    async with await _journal() as db:
+        row = await (await db.execute(
+            """INSERT INTO api_claim_versions (claim_id, source_fingerprint, version)
+               VALUES (%s, %s, 1)
+               ON CONFLICT (claim_id) DO UPDATE SET
+                   version = CASE
+                       WHEN api_claim_versions.source_fingerprint = EXCLUDED.source_fingerprint
+                       THEN api_claim_versions.version
+                       ELSE api_claim_versions.version + 1
+                   END,
+                   source_fingerprint = EXCLUDED.source_fingerprint,
+                   updated_at = now()
+               RETURNING version""",
+            (claim_id, fingerprint),
+        )).fetchone()
+    if row is None:
+        raise HTTPException(500, "claim version unavailable")
+    return int(row[0])
+
+
+async def _proposal_contract_version(
+    claim_id: str,
+    thread_id: str,
+    checkpoint_id: str,
+    claim_version: int,
+    fingerprint: str,
+) -> int:
+    async with await _journal() as db:
+        await db.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"proposal:{claim_id}",),
+        )
+        row = await (await db.execute(
+            """INSERT INTO triage_api_proposals
+                   (claim_id, thread_id, checkpoint_id, claim_version, source_fingerprint)
+               VALUES (%s, %s, %s, %s, %s)
+               ON CONFLICT (thread_id, checkpoint_id) DO NOTHING
+               RETURNING proposal_version, claim_id, claim_version, source_fingerprint""",
+            (claim_id, thread_id, checkpoint_id, claim_version, fingerprint),
+        )).fetchone()
+        if row is None:
+            row = await (await db.execute(
+                """SELECT proposal_version, claim_id, claim_version, source_fingerprint
+                   FROM triage_api_proposals
+                   WHERE thread_id=%s AND checkpoint_id=%s""",
+                (thread_id, checkpoint_id),
+            )).fetchone()
+    if row is None or row[1:] != (claim_id, claim_version, fingerprint):
+        raise HTTPException(409, "proposal version conflict")
+    return int(row[0])
+
+
+async def _proposal_for_checkpoint(thread_id: str, checkpoint_id: str) -> tuple[int, int, str] | None:
+    async with await _journal() as db:
+        row = await (await db.execute(
+            """SELECT proposal_version, claim_version, source_fingerprint
+               FROM triage_api_proposals
+               WHERE thread_id=%s AND checkpoint_id=%s""",
+            (thread_id, checkpoint_id),
+        )).fetchone()
+    if row is None:
+        return None
+    return int(row[0]), int(row[1]), str(row[2])
+
+
+async def _latest_proposal_version(claim_id: str) -> int | None:
+    async with await _journal() as db:
+        row = await (await db.execute(
+            """SELECT proposal_version FROM triage_api_proposals
+               WHERE claim_id=%s ORDER BY proposal_version DESC LIMIT 1""",
+            (claim_id,),
+        )).fetchone()
+    return int(row[0]) if row is not None else None
+
+
+async def _latest_thread_proposal_version(thread_id: str) -> int | None:
+    async with await _journal() as db:
+        row = await (await db.execute(
+            """SELECT proposal_version FROM triage_api_proposals
+               WHERE thread_id=%s ORDER BY proposal_version DESC LIMIT 1""",
+            (thread_id,),
+        )).fetchone()
+    return int(row[0]) if row is not None else None
 
 
 async def _publish(thread_id: str, event: str, payload: dict) -> None:
@@ -151,10 +267,12 @@ async def _publish(thread_id: str, event: str, payload: dict) -> None:
 async def _execute(g, thread_id: str, initial: dict | Command) -> None:
     config = {"configurable": {"thread_id": thread_id}}
     started = time.time()
+    trace = start_run_trace(thread_id, mode="interactive")
     try:
         seen = 0
         if not isinstance(initial, Command):
-            await _publish(thread_id, "status", {"thread_id": thread_id, "node": "start", "message": "starting"})
+            await _publish(thread_id, "status", {"thread_id": thread_id, "run_id": thread_id,
+                                                 "node": "start", "message": "starting"})
         if isinstance(initial, Command):
             snapshot = await g.aget_state(config)
             seen = len(snapshot.values.get("events", []))
@@ -170,15 +288,47 @@ async def _execute(g, thread_id: str, initial: dict | Command) -> None:
                         await _publish(thread_id, entry["event"], entry["data"])
                 seen = max(seen, len(events))
         snap = await g.aget_state(config)
-        result = _result_from_state(snap.values, thread_id, started)
+        claim = snap.values.get("claim")
+        claim_version = (
+            await _claim_contract_version(snap.values["claim_id"], _source_fingerprint(claim))
+            if isinstance(claim, dict) else None
+        )
+        proposal_version = None
+        checkpoint_id = snap.config["configurable"].get("checkpoint_id")
+        if snap.next == ("approval_gate",) and claim_version is not None and isinstance(checkpoint_id, str):
+            proposal_version = await _proposal_contract_version(
+                snap.values["claim_id"], thread_id, checkpoint_id, claim_version,
+                _source_fingerprint(claim),
+            )
+        elif not snap.next:
+            proposal_version = await _latest_thread_proposal_version(thread_id)
+        result = _result_from_state(
+            snap.values, thread_id, started,
+            claim_version=claim_version, proposal_version=proposal_version,
+        )
         await _publish(thread_id, "decision", result.model_dump())
         if result.status == "awaiting_approval" and snap.next:
-            version = snap.config["configurable"]["checkpoint_id"]
-            await _publish(thread_id, "approval_required", _approval_payload(snap.values, thread_id, version))
+            if claim_version is None or proposal_version is None:
+                raise RuntimeError("approval version mapping unavailable")
+            await _publish(
+                thread_id, "approval_required",
+                _approval_payload(snap.values, thread_id, claim_version, proposal_version),
+            )
         else:
             await _publish(thread_id, "done", result.model_dump())
+        trace.finish(
+            status="stopped" if result.status == "halted" else "completed",
+            latency_ms=result.latency_ms,
+            tokens=result.tokens,
+            cost_usd=result.cost_usd,
+            usage_status=result.usage_status,
+        )
     except Exception:
+        trace.finish(status="failed")
         await _publish(thread_id, "error", {"thread_id": thread_id, "message": "triage failed"})
+    except asyncio.CancelledError:
+        trace.finish(status="stopped")
+        await _publish(thread_id, "error", {"thread_id": thread_id, "message": "triage cancelled"})
 
 
 def _launch(g, thread_id: str, initial: dict | Command) -> None:
@@ -201,8 +351,13 @@ def _stream(thread_id: str, cursor: int = 0, snapshot: dict | None = None) -> St
                 yield _sse(event, payload, f"{thread_id}.{cursor}")
             if thread_id not in _running:
                 async with await _journal() as db:
-                    latest = (await (await db.execute("SELECT MAX(seq) FROM triage_events WHERE thread_id=%s",
-                                        (thread_id,))).fetchone())[0]
+                    latest_row = await (await db.execute(
+                        "SELECT MAX(seq) FROM triage_events WHERE thread_id=%s",
+                        (thread_id,),
+                    )).fetchone()
+                if latest_row is None:
+                    return
+                latest = latest_row[0]
                 if latest is None or latest <= cursor:
                     return
             await asyncio.sleep(0.1)
@@ -212,25 +367,51 @@ def _stream(thread_id: str, cursor: int = 0, snapshot: dict | None = None) -> St
 
 
 @router.post("/claims/{claim_id}/triage/run", response_model=TriageResult)
-async def triage_run(claim_id: str):
+async def triage_run(claim_id: str, request: Request):
+    if os.environ.get("CLAIMSENSE_PROFILE", "interactive").lower() != "evaluation":
+        raise HTTPException(404, "assessment endpoint unavailable")
+    reviewer = await get_current_reviewer(request)
+    _require_claim_access(reviewer, claim_id)
     thread_id = new_thread_id()
     started = time.time()
+    trace = start_run_trace(thread_id, mode="assessment")
     try:
         state = await build_graph(read_only=True).ainvoke({"claim_id": claim_id, "thread_id": thread_id})
+        claim = state.get("claim")
+        claim_version = (
+            await _claim_contract_version(claim_id, _source_fingerprint(claim))
+            if isinstance(claim, dict) else None
+        )
+        result = _result_from_state(state, thread_id, started, claim_version=claim_version)
     except Exception:
+        trace.finish(status="failed")
         raise HTTPException(502, "assessment failed") from None
-    return _result_from_state(state, thread_id, started)
+    trace.finish(
+        status="stopped" if result.status == "halted" else "completed",
+        latency_ms=result.latency_ms,
+        tokens=result.tokens,
+        cost_usd=result.cost_usd,
+        usage_status=result.usage_status,
+    )
+    return result
 
 
 @router.post("/claims/{claim_id}/triage")
 async def triage_stream(claim_id: str, request: Request, idempotency_key: str = Header(min_length=1, max_length=128)):
+    reviewer = await get_current_reviewer(request)
+    _require_claim_access(reviewer, claim_id)
     async with await _journal() as db:
         thread_id = new_thread_id()
         created = (await db.execute("INSERT INTO triage_starts VALUES (%s,%s,%s) ON CONFLICT (claim_id, request_key) DO NOTHING",
                                     (claim_id, idempotency_key, thread_id))).rowcount
         if not created:
-            thread_id = (await (await db.execute("SELECT thread_id FROM triage_starts WHERE claim_id=%s AND request_key=%s",
-                                   (claim_id, idempotency_key))).fetchone())[0]
+            existing = await (await db.execute(
+                "SELECT thread_id FROM triage_starts WHERE claim_id=%s AND request_key=%s",
+                (claim_id, idempotency_key),
+            )).fetchone()
+            if existing is None:
+                raise HTTPException(500, "idempotency record unavailable")
+            thread_id = existing[0]
     if created:
         _launch(request.app.state.graph, thread_id, {"claim_id": claim_id, "thread_id": thread_id})
     return _stream(thread_id)
@@ -241,9 +422,9 @@ async def triage_stream(claim_id: str, request: Request, idempotency_key: str = 
 async def replay(claim_id: str, thread_id: str | None = None,
                  last_event_id: str = Header(default=""),
                  idempotency_key: str | None = Header(default=None, min_length=1, max_length=128),
-                 reviewer_id: str | None = Header(default=None, alias="X-Reviewer-ID")):
-    if reviewer_id not in _configured_reviewers():
-        raise HTTPException(403, "unknown reviewer")
+                 *, request: Request):
+    reviewer = await get_current_reviewer(request)
+    _require_claim_access(reviewer, claim_id)
     if not thread_id:
         raise HTTPException(422, "thread_id is required")
     snapshot = None
@@ -284,41 +465,135 @@ async def replay(claim_id: str, thread_id: str | None = None,
     return _stream(thread_id, cursor, snapshot)
 
 
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(run_id: str, request: Request,
+                     idempotency_key: str = Header(min_length=1, max_length=128)):
+    reviewer = await get_current_reviewer(request)
+    async with await _journal() as db:
+        row = await (await db.execute(
+            "SELECT claim_id FROM triage_starts WHERE thread_id=%s",
+            (run_id,),
+        )).fetchone()
+    if row is None:
+        raise HTTPException(404, "unknown run")
+    claim_id = row[0]
+    _require_claim_access(reviewer, claim_id)
+    task = _running.pop(run_id, None)
+    if task is not None and not task.done():
+        task.cancel()
+    await _publish(run_id, "done", {
+        "claim_id": claim_id,
+        "run_id": run_id,
+        "thread_id": run_id,
+        "decision": "NEEDS_INFO",
+        "payout_amount": 0,
+        "primary_clause": "",
+        "cited_clauses": [],
+        "missing_documents": [],
+        "fraud_indicators": [],
+        "rationale": "",
+        "status": "halted",
+        "stop_reason": "cancelled",
+        "tokens": None,
+        "cost_usd": None,
+        "usage_status": "unknown",
+        "latency_ms": 0,
+    })
+    return {"status": "cancelled", "run_id": run_id}
+
+
 @router.post("/approvals/{thread_id}")
 async def approve(thread_id: str, body: ApprovalIn, request: Request,
                   idempotency_key: str = Header(min_length=1, max_length=128),
                   reviewer_id: str | None = Header(default=None, alias="X-Reviewer-ID")):
-    if reviewer_id is None:
-        raise HTTPException(403, "reviewer identity required")
-    if reviewer_id != body.reviewer:
+    reviewer = await get_current_reviewer(request)
+    if reviewer.reviewer_id != body.reviewer_id or (
+        reviewer_id is not None and reviewer_id != reviewer.reviewer_id
+    ):
         raise HTTPException(403, "reviewer identity mismatch")
-    if reviewer_id not in _configured_reviewers():
-        raise HTTPException(403, "unknown reviewer")
+    if "record_decision" not in reviewer.action_kinds:
+        raise HTTPException(403, "action not authorized")
     async with await _journal() as db:
-        if not await (await db.execute("SELECT 1 FROM triage_starts WHERE thread_id=%s AND request_key=%s",
-                          (thread_id, idempotency_key))).fetchone():
+        start = await (await db.execute(
+            "SELECT claim_id FROM triage_starts WHERE thread_id=%s AND request_key=%s",
+            (thread_id, idempotency_key),
+        )).fetchone()
+        if not start:
             raise HTTPException(404, "unknown run")
+    _require_claim_access(reviewer, start[0])
     g = request.app.state.graph
     config = {"configurable": {"thread_id": thread_id}}
     snap = await g.aget_state(config)
     if (thread_id in _running or not snap or snap.next != ("approval_gate",)
-            or snap.config["configurable"]["checkpoint_id"] != body.proposal_version
             or not any(task.interrupts for task in snap.tasks)):
+        raise HTTPException(409, "review the current proposal")
+    checkpoint_id = snap.config["configurable"].get("checkpoint_id")
+    if not isinstance(checkpoint_id, str):
         raise HTTPException(409, "review the current proposal")
     created_at = datetime.fromisoformat(snap.created_at)
     expiry_seconds = int(os.environ.get("REVIEW_EXPIRY_SECONDS", "1800"))
     if (datetime.now(timezone.utc) - created_at).total_seconds() >= expiry_seconds:
         raise HTTPException(409, "proposal expired")
-    if snap.values["claim"].get("claim_version") != body.claim_version:
+    checkpoint_claim = snap.values.get("claim")
+    if not isinstance(checkpoint_claim, dict):
         raise HTTPException(409, "claim version mismatch")
-    if body.payout_override is not None:
-        if (not body.approve or not body.note.strip() or snap.values["decision"] != "COVERED"
-                or body.payout_override > snap.values["payout_amount"]):
+    checkpoint_fingerprint = _source_fingerprint(checkpoint_claim)
+    try:
+        current_claim = await _mcp_read.call("get_claim", {"claim_id": start[0]})
+    except Exception:
+        raise HTTPException(502, "claim version unavailable") from None
+    current_fingerprint = _source_fingerprint(current_claim)
+    if checkpoint_fingerprint != current_fingerprint:
+        raise HTTPException(409, "claim version mismatch")
+    current_claim_version = await _claim_contract_version(start[0], current_fingerprint)
+    if body.expected_claim_version != current_claim_version:
+        raise HTTPException(409, "claim version mismatch")
+    proposal = await _proposal_for_checkpoint(thread_id, checkpoint_id)
+    if proposal is None or proposal[1:] != (body.expected_claim_version, current_fingerprint):
+        raise HTTPException(409, "review the current proposal")
+    proposal_version, _, _ = proposal
+    if (
+        body.expected_proposal_version != proposal_version
+        or await _latest_proposal_version(start[0]) != proposal_version
+    ):
+        raise HTTPException(409, "review the current proposal")
+    effective_payout = (
+        body.payout_override
+        if body.choice == "edit" and body.payout_override is not None
+        else snap.values["payout_amount"]
+    )
+    if (
+        body.choice != "reject"
+        and snap.values["decision"] == "COVERED"
+        and effective_payout > reviewer.payout_limit
+    ):
+        raise HTTPException(422, "payout exceeds reviewer limit")
+    if body.choice == "edit":
+        if (
+            body.payout_override is None
+            or not body.note.strip()
+            or snap.values["decision"] != "COVERED"
+            or body.payout_override > snap.values["payout_amount"]
+            or body.payout_override > reviewer.payout_limit
+        ):
             raise HTTPException(422, "invalid payout edit")
+    elif body.payout_override is not None:
+        raise HTTPException(422, "payout override requires edit choice")
     async with await _journal() as db:
-        cursor = (await (await db.execute("SELECT COALESCE(MAX(seq),0) FROM triage_events WHERE thread_id=%s",
-                            (thread_id,))).fetchone())[0]
+        cursor_row = await (await db.execute(
+            "SELECT COALESCE(MAX(seq),0) FROM triage_events WHERE thread_id=%s",
+            (thread_id,),
+        )).fetchone()
+    if cursor_row is None:
+        raise HTTPException(500, "event cursor unavailable")
+    cursor = cursor_row[0]
     if thread_id in _running:
         raise HTTPException(409, "review already processing")
-    _launch(request.app.state.graph, thread_id, Command(resume=body.model_dump(exclude={"note", "proposal_version", "claim_version"})))
+    resume = {
+        "approve": body.choice != "reject",
+        "reviewer": body.reviewer_id,
+        "note": body.note,
+        "payout_override": body.payout_override if body.choice == "edit" else None,
+    }
+    _launch(request.app.state.graph, thread_id, Command(resume=resume))
     return _stream(thread_id, cursor)

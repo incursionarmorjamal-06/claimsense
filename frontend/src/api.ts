@@ -93,6 +93,8 @@ export class ApiError extends Error {
 }
 
 const API = "/api";
+const TOKEN_KEY = "claimsense_access_token";
+const REVIEWER_KEY = "claimsense_reviewer_id";
 const TERMINAL_EVENTS = new Set(["done", "error", "approval_required"]);
 const MAX_ATTEMPTS = 5;
 const RETRY_DELAY_MS = 300;
@@ -309,7 +311,7 @@ async function streamWithReconnect(opts: StreamOptions): Promise<StreamResult> {
       : `${API}${path}`;
     const headers: Record<string, string> = {
       Accept: "text/event-stream",
-      "X-Reviewer-ID": reviewerId,
+      ...requesterHeaders(reviewerId),
     };
     if (state.cursor && !state.needsSnapshot) headers["Last-Event-ID"] = state.cursor;
     if (!useReadRoute) {
@@ -352,15 +354,55 @@ function newState(after = ""): ConsumeState {
 
 // ----------------------------- endpoints -----------------------------
 
+export interface LoginResult {
+  access_token: string;
+  reviewer_id: string;
+  organization: string;
+  role: string;
+}
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function getStoredReviewer(): string | null {
+  return localStorage.getItem(REVIEWER_KEY);
+}
+
+export function clearSession(): void {
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(REVIEWER_KEY);
+}
+
+export async function login(reviewerId: string, password: string): Promise<LoginResult> {
+  const r = await fetch(`${API}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reviewer_id: reviewerId, password }),
+  });
+  if (!r.ok) throw await readError(r);
+  const result = await r.json() as LoginResult;
+  localStorage.setItem(TOKEN_KEY, result.access_token);
+  localStorage.setItem(REVIEWER_KEY, result.reviewer_id);
+  return result;
+}
+
+function requesterHeaders(reviewerId: string): Record<string, string> {
+  const headers: Record<string, string> = { "X-Reviewer-ID": reviewerId };
+  const token = getStoredToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
 export async function listClaims(reviewerId: string): Promise<ClaimSummary[]> {
-  const r = await fetch(`${API}/claims`, { headers: { "X-Reviewer-ID": reviewerId } });
+  const r = await fetch(`${API}/claims`, { headers: requesterHeaders(reviewerId) });
   if (!r.ok) throw await readError(r);
   return r.json();
 }
 
 export async function getClaim(id: string, reviewerId: string): Promise<ClaimDetail> {
   const r = await fetch(`${API}/claims/${encodeURIComponent(id)}`, {
-    headers: { "X-Reviewer-ID": reviewerId },
+    headers: requesterHeaders(reviewerId),
   });
   if (!r.ok) throw await readError(r);
   return r.json();
@@ -436,7 +478,7 @@ export async function cancelRun(
   const r = await fetch(`${API}/runs/${encodeURIComponent(runId)}/cancel`, {
     method: "POST",
     headers: {
-      "X-Reviewer-ID": reviewerId,
+      ...requesterHeaders(reviewerId),
       "Idempotency-Key": idempotencyKey,
       Accept: "application/json",
     },

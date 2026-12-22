@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 import random
-import sys
 from pathlib import Path
 
 DATA = Path(os.environ.get("DATA_DIR", "data"))
@@ -12,7 +11,11 @@ OUT = Path(__file__).parent / "golden_set.jsonl"
 
 
 def load_truth():
-    return [json.loads(l) for l in (DATA / "ground_truth.jsonl").read_text().splitlines() if l.strip()]
+    return [
+        json.loads(line)
+        for line in (DATA / "ground_truth.jsonl").read_text().splitlines()
+        if line.strip()
+    ]
 
 
 def load_claims():

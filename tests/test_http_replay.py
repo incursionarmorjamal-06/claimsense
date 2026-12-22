@@ -5,10 +5,23 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from starlette.requests import Request
 
+from api.app.auth import AuthReviewer
 from api.app.routes import triage
+
+
+def _authorized_request(monkeypatch, claim_ids=frozenset({"claim-1"})):
+    async def current_reviewer(_request):
+        return AuthReviewer(
+            reviewer_id="handler", organization="Aster", role="reviewer",
+            enabled=True, claim_ids=claim_ids,
+            action_kinds=frozenset({"record_decision"}), payout_limit=500000,
+        )
+
+    monkeypatch.setattr(triage, "get_current_reviewer", current_reviewer)
+    return Request({"type": "http", "headers": []})
 
 
 class FakeResult:
@@ -34,6 +47,8 @@ class FakeJournal:
 
     async def execute(self, query, params=()):
         if "FROM triage_starts" in query:
+            if "SELECT claim_id" in query:
+                return FakeResult([("claim-1",)] if params == ("thread-1", "key-1") else [])
             if "FOR SHARE" in query:
                 claim_id, thread_id = params
                 return FakeResult([(thread_id,)] if (claim_id, thread_id) == ("claim-1", "thread-1") else [])
@@ -95,7 +110,8 @@ def test_missing_cursor_returns_consistent_snapshot(monkeypatch):
     monkeypatch.setattr(triage, "_journal", open_journal)
 
     async def exercise():
-        response = await triage.replay("claim-1", "thread-1", "", "key-1", "handler")
+        response = await triage.replay("claim-1", "thread-1", "", "key-1",
+                                       request=_authorized_request(monkeypatch))
         body = "".join([chunk async for chunk in response.body_iterator])
         return _frames(body)
 
@@ -128,7 +144,8 @@ def test_foreign_or_expired_cursor_falls_back_to_snapshot(monkeypatch, cursor):
     monkeypatch.setattr(triage, "_journal", open_journal)
 
     async def exercise():
-        response = await triage.replay("claim-1", "thread-1", cursor, "key-1", "handler")
+        response = await triage.replay("claim-1", "thread-1", cursor, "key-1",
+                                       request=_authorized_request(monkeypatch))
         return "".join([chunk async for chunk in response.body_iterator])
 
     frames = _frames(asyncio.run(exercise()))
@@ -150,7 +167,8 @@ def test_valid_cursor_replays_only_subsequent_frames(monkeypatch):
     monkeypatch.setattr(triage, "_journal", open_journal)
 
     async def exercise():
-        response = await triage.replay("claim-1", "thread-1", "thread-1.2", "key-1", "handler")
+        response = await triage.replay("claim-1", "thread-1", "thread-1.2", "key-1",
+                                       request=_authorized_request(monkeypatch))
         return "".join([chunk async for chunk in response.body_iterator])
 
     frames = _frames(asyncio.run(exercise()))
@@ -172,6 +190,8 @@ def test_last_event_id_header_reconnects_over_http(monkeypatch):
         return journal
 
     monkeypatch.setattr(triage, "_journal", open_journal)
+    monkeypatch.setenv("SIMULATED_CLAIM_IDS", "claim-1")
+    monkeypatch.setenv("SIMULATED_AUTH_ENABLED", "true")
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -197,6 +217,8 @@ def test_query_route_authorizes_replay_without_command_key(monkeypatch):
         return journal
 
     monkeypatch.setattr(triage, "_journal", open_journal)
+    monkeypatch.setenv("SIMULATED_CLAIM_IDS", "claim-1")
+    monkeypatch.setenv("SIMULATED_AUTH_ENABLED", "true")
     app = FastAPI()
     app.include_router(triage.router)
 
@@ -235,7 +257,8 @@ def test_append_after_snapshot_is_delivered_above_watermark(monkeypatch):
     monkeypatch.setattr(triage, "_journal", open_journal)
 
     async def exercise():
-        response = await triage.replay("claim-1", "thread-1", "", "key-1", "handler")
+        response = await triage.replay("claim-1", "thread-1", "", "key-1",
+                                       request=_authorized_request(monkeypatch))
         journal.events.append((3, "done", {"status": "recorded"}))
         return "".join([chunk async for chunk in response.body_iterator])
 
@@ -246,13 +269,17 @@ def test_append_after_snapshot_is_delivered_above_watermark(monkeypatch):
 
 
 def test_approval_binds_reviewer_header_and_streams_result(monkeypatch):
-    journal = FakeJournal([(1, "approval_required", {"proposal_version": "proposal-1"})])
+    journal = FakeJournal([(1, "approval_required", {"proposal_version": 2})])
     snapshot = SimpleNamespace(
         next=("approval_gate",),
         config={"configurable": {"checkpoint_id": "proposal-1"}},
         tasks=[SimpleNamespace(interrupts=[{}])],
         created_at=datetime.now(timezone.utc).isoformat(),
-        values={"claim": {"claim_version": "claim-version-1"}},
+        values={
+            "claim": {"claim_version": "a" * 64},
+            "decision": "COVERED",
+            "payout_amount": 1000,
+        },
     )
 
     class FakeGraph:
@@ -272,13 +299,32 @@ def test_approval_binds_reviewer_header_and_streams_result(monkeypatch):
     monkeypatch.setattr(triage, "_journal", open_journal)
     monkeypatch.setattr(triage, "_launch", launch)
     monkeypatch.setattr(triage, "_running", {})
+    monkeypatch.setattr(triage, "_claim_contract_version", lambda *_: _async_value(7))
+    monkeypatch.setattr(
+        triage, "_proposal_for_checkpoint",
+        lambda *_: _async_value((2, 7, "a" * 64)),
+    )
+    monkeypatch.setattr(triage, "_latest_proposal_version", lambda *_: _async_value(2))
+
+    class ReadClient:
+        async def call(self, tool, arguments):
+            assert (tool, arguments) == ("get_claim", {"claim_id": "claim-1"})
+            return {"claim_version": "a" * 64}
+
+    monkeypatch.setattr(triage, "_mcp_read", ReadClient())
     monkeypatch.setenv("SIMULATED_REVIEWER_IDS", "handler")
+    monkeypatch.setenv("SIMULATED_CLAIM_IDS", "claim-1")
+    monkeypatch.setenv("SIMULATED_AUTH_ENABLED", "true")
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             endpoint = "/approvals/thread-1"
-            payload = {"approve": True, "reviewer": "handler", "proposal_version": "proposal-1",
-                       "claim_version": "claim-version-1"}
+            payload = {
+                "reviewer_id": "handler",
+                "choice": "approve",
+                "expected_claim_version": 7,
+                "expected_proposal_version": 2,
+            }
             headers = {"Idempotency-Key": "key-1"}
             missing = await client.post(endpoint, headers=headers, json=payload)
             assert missing.status_code == 403
@@ -295,6 +341,10 @@ def test_approval_binds_reviewer_header_and_streams_result(monkeypatch):
     assert '"status": "recorded"' in response.text
 
 
+async def _async_value(value):
+    return value
+
+
 def test_replay_rejects_claim_switch(monkeypatch):
     journal = FakeJournal([])
 
@@ -304,8 +354,9 @@ def test_replay_rejects_claim_switch(monkeypatch):
     monkeypatch.setattr(triage, "_journal", open_journal)
 
     async def exercise():
-        await triage.replay("claim-2", "thread-1", "", "key-1", "handler")
+        await triage.replay("claim-2", "thread-1", "", "key-1",
+                            request=_authorized_request(monkeypatch))
 
     with pytest.raises(HTTPException) as error:
         asyncio.run(exercise())
-    assert getattr(error.value, "status_code", None) == 404
+    assert getattr(error.value, "status_code", None) == 403

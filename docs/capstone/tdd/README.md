@@ -4,7 +4,7 @@
 
 ## Six parallel workstreams
 
-**Changes requested before integration.** See the [implementation plan and status](implementation.md) and the [coverage and design review](review.md). The eleven documents below have separate edit boundaries. A–F are proposed seats for six contributors. R1–R7 identify the original calibration responsibilities. Each row has one writer. Assign names and issues at the checkpoint. Each contributor can start the first task in their row using the supplied examples and doubles once design approval is recorded.
+**Changes requested before integration.** See the [implementation plan and status](implementation.md) and the [coverage and design review](review.md). The twelve documents below have separate edit boundaries. A–F are proposed seats for six contributors. R1–R7 identify the original calibration responsibilities. Each row has one writer. Assign names and issues at the checkpoint. Each contributor can start the first task in their row using the supplied examples and doubles once design approval is recorded.
 
 | Seat | TDD | Exclusive implementation files | Independent first task |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@
 | C | [03 Storage · R3](03-persistence-mcp.md) | db/, api/app/persistence/, test_persistence | Migrations, run and replay fixtures |
 | C | [03B Approval · R3](03b-approval.md) | api/app/approval/, test_approval | Review races with fake registry |
 | D | [03C MCP and dispatch · R3](03c-mcp-delivery.md) | mcp_server/, test_mcp and test_dispatch | Tool permissions and fake receipts |
-| D | [07 Operations · R7](07-operations.md) | Compose, .github/workflows/, .env.example, API Dockerfile and requirements, docs/ops.md, tests/conftest.py, test_ops | Service wiring and CI paths |
+| D | [07 Operations · R7](07-operations.md), [08 Observability · R7](08-observability.md) | Compose, .github/workflows/, .env.example, API Dockerfile and pyproject, docs/ops.md, observability module and tests | Service wiring, Langfuse privacy contract and CI paths |
 | E | [04 HTTP and SSE · R4](04-handler-experience.md) | api/app/routes/, api/app/contracts.py, api/app/main.py, test_http | Replay and approval transport doubles |
 | E | [04B Browser · R4](04b-browser.md) | frontend/ including proxy, image and browser tests | Replay saved frames in UI |
 | F | [06 Safety · R6](06-safety.md) | api/app/guards/, docs/redteam.md, test_guards and test_safety | Canary and refusal fixtures |
@@ -37,6 +37,15 @@ Use [synthetic examples](examples.json) to develop against doubles. Each example
 | A/B/C/D → E | Component readiness feeds API probes and D's Compose checks. |
 
 ## Design decisions for Jamal
+
+**Approved by Jamal 2026-12-22:** [09 Redis payout dispatch](09-redis-payout-dispatch.md)
+proposes promoting only the existing MCP payout transport from stretch. It
+does not add a LangGraph start/resume queue or multi-replica execution.
+The [full worktree calibration proposal](../calibration-proposal-integration.md)
+records Jamal's approved issue expansion. [10 App-owned authentication and
+contracts](10-app-owned-auth-contracts.md) is approved by Jamal 2026-12-22;
+TDD-owner review remains required and it amends, rather than silently replaces,
+the approved 03B/04 contracts.
 
 | Decision | Driver | Effect on drafting and implementation |
 | --- | --- | --- |

@@ -43,6 +43,20 @@ def test_missing_citation_snapshot_is_a_failure():
     assert result["citation_valid"] is False
 
 
+def test_invalid_citation_identifier_types_do_not_crash_or_validate():
+    expected = _case()
+    got = {
+        "decision": "COVERED",
+        "primary_clause": "MOTOR-2.1",
+        "cited_clauses": [[]],
+        "citation_snapshots": [],
+    }
+
+    result = harness.score_case(expected, got)
+
+    assert result["citation_valid"] is False
+
+
 def test_referral_rates_and_indicator_overlap_are_separate():
     cases = [
         (_case("REFER_SIU", fraud_indicators=["a", "b"]), {
@@ -90,6 +104,32 @@ def test_missing_payout_is_a_failure_and_exact_and_tolerance_are_reported():
     assert harness.aggregate([rounded])["payout_exact_accuracy"] == 0
 
 
+@pytest.mark.parametrize(
+    "invalid_fields",
+    [
+        {"fraud_indicators": "not-a-list"},
+        {"claim_id": "C2"},
+    ],
+)
+def test_invalid_response_fields_earn_no_metric_credit(invalid_fields):
+    expected = _case()
+    got = {
+        "decision": "COVERED",
+        "payout_amount": 100,
+        "primary_clause": "MOTOR-2.1",
+        **invalid_fields,
+    }
+
+    scored = harness.score_case(expected, got)
+    report = harness.aggregate([scored])
+
+    assert scored["response_valid"] is False
+    assert report["failed_cases"] == 1
+    assert report["decision_accuracy"] == 0
+    assert report["payout_accuracy"] == 0
+    assert report["primary_clause_accuracy"] == 0
+
+
 @pytest.mark.parametrize("response", ["timeout", "invalid_json", "invalid_shape"])
 def test_failed_requests_count_as_failures(monkeypatch, tmp_path, response):
     golden = tmp_path / "golden.jsonl"
@@ -118,3 +158,57 @@ def test_failed_requests_count_as_failures(monkeypatch, tmp_path, response):
     assert report["failed_cases"] == 1
     assert report["decision_accuracy"] == 0
     assert report["fraud_recall"] == 0
+    assert report["per_case"][0]["failure_reason"] == {
+        "timeout": "timeout",
+        "invalid_json": "invalid_json",
+        "invalid_shape": "invalid_response",
+    }[response]
+
+
+def test_valid_assessment_response_is_scored(monkeypatch, tmp_path):
+    golden = tmp_path / "golden.jsonl"
+    golden.write_text(json.dumps(_case()) + "\n")
+    response_body = json.dumps({
+        "status": "assessed",
+        "claim_id": "C1",
+        "decision": "COVERED",
+        "payout_amount": 100,
+        "primary_clause": "MOTOR-2.1",
+        "cited_clauses": ["MOTOR-2.1"],
+        "citation_snapshots": [],
+        "missing_documents": [],
+        "fraud_indicators": [],
+    }).encode()
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return response_body
+
+    monkeypatch.setattr(harness.urllib.request, "urlopen", lambda *args, **kwargs: FakeResponse())
+
+    report = harness.run("http://unused", golden=golden)
+
+    assert report["failed_cases"] == 0
+    assert report["decision_accuracy"] == 1
+    assert report["payout_accuracy"] == 1
+
+
+def test_missing_snapshot_field_is_an_invalid_assessment_response():
+    response = {
+        "status": "assessed",
+        "claim_id": "C1",
+        "decision": "COVERED",
+        "payout_amount": 100,
+        "primary_clause": "MOTOR-2.1",
+        "cited_clauses": ["MOTOR-2.1"],
+        "missing_documents": [],
+        "fraud_indicators": [],
+    }
+
+    assert harness._assessment_error(response, "C1") == "invalid_response"

@@ -1,8 +1,8 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-import json
 from pathlib import Path
 from threading import Barrier, Lock
 
@@ -12,12 +12,11 @@ from api.app.approval.service import (
     ApprovalService,
     CommitReceipt,
     ReviewContext,
+    Reviewer,
     ReviewError,
     ReviewRequest,
-    Reviewer,
 )
 from api.app.contracts import ClauseHit, TriageResult
-
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
 
 REQUIRED_DOCS = {
@@ -68,7 +68,7 @@ def fraud_indicators(
     if 0 <= (incident - inception).days <= 15:
         ind.append("a")
     if prior_claim_count is None:
-        dates = (h["date"] for h in history
+        dates = (h["date"] for h in (history or [])
                  if scoped_history or h.get("customer_id") == claim["customer_id"])
         prior_claim_count = count_recent_claims(claim["incident_date"], dates)
     if prior_claim_count >= 3:
@@ -163,15 +163,15 @@ def settle(claim: dict, policy: dict) -> tuple[int, list[str], str]:
         rate = Decimal(str(depreciation_rate(age)))
         dep_amount = parts * rate
         repair_total = parts - dep_amount + labour
-        gross = min(repair_total, si)
-        payout = nearest_rupee(max(0, gross - ded))
+        motor_gross = min(repair_total, Decimal(si))
+        motor_payout = nearest_rupee(max(Decimal(0), motor_gross - Decimal(ded)))
         clauses = ["MOTOR-5.1"]
         if rate > 0:
             clauses.append("MOTOR-5.2")
-        return payout, clauses, (
+        return motor_payout, clauses, (
             f"parts {parts} - depreciation {rate:.0%} ({dep_amount:.2f}) + labour {labour} "
             f"= {repair_total:.2f}, capped at IDV {si}, less deductible {ded}, "
-            f"rounded settlement {payout}")
+            f"rounded settlement {motor_payout}")
 
     if ptype == "HOME":
         total = 0

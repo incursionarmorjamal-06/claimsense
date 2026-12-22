@@ -43,6 +43,8 @@ describe("App", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    localStorage.setItem("claimsense_access_token", "test-token");
+    localStorage.setItem("claimsense_reviewer_id", "reviewer-1");
   });
 
   it("runs the approval journey and shows recorded decision with pending delivery", async () => {

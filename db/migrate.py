@@ -1,8 +1,8 @@
 """Apply the ClaimSense PostgreSQL schema."""
 import hashlib
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 
 import psycopg
 from psycopg import sql

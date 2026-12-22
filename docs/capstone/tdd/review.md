@@ -34,7 +34,7 @@ Each row maps a section of the supplied reference to ClaimSense design evidence.
 | Queues and scale | 03C/07 · durable outbox, leases, simulator reconciliation and crash test | Redis Streams and multi-replica replay stretch |
 | Cost and reliability | 01B/04 · bounded calls, usage settlement, deadlines, cancellation and cost per run | No shared cache required |
 | Evaluation and critic | 05/06 · frozen cases, unseen seed, prompt replay, parity, adverse cases, p50/p95 | Async judge stretch. Atlas dataset sizes and 30% target excluded |
-| Observability, security and quality | 04/06/07 · Prometheus metrics, privacy canaries, least privilege, pytest and UI checks | Langfuse stretch |
+| Observability, security and quality | 04/06/07/08 · Prometheus metrics, privacy canaries, least privilege, pytest and UI checks | Langfuse traces/scores committed; async judge stretch |
 | Deployment and delivery | 07/04B · Compose, Nginx, migrations, probes, rollback and clean clone | Full VM drill stretch |
 | Documentation and demo | 01/07 · diagrams, trade-offs, timed approval, failure and restart walkthrough | ClaimSense uses a 20-minute presentation |
 

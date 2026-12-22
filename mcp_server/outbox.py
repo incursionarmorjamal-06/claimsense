@@ -46,6 +46,17 @@ class PostgresOutbox:
             ).fetchone()
         return LeasedPayout(*row) if row else None
 
+    def delivery_status(self, action_id: str) -> tuple[int, str] | None:
+        with psycopg.connect(self.dsn) as db:
+            row = db.execute(
+                """SELECT lease_epoch, delivery_state
+                   FROM payout_outbox WHERE action_id = %s""",
+                (action_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return int(row[0]), str(row[1])
+
     def unknown_payouts(self) -> list[LeasedPayout]:
         with psycopg.connect(self.dsn) as db:
             expired = db.execute(

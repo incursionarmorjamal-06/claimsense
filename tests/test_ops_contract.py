@@ -1,5 +1,8 @@
 import asyncio
 
+from starlette.requests import Request
+
+from api.app.auth import AuthReviewer
 from api.app.routes import triage
 
 
@@ -12,6 +15,7 @@ def test_claim_detail_resolves_policy_from_claim_id_and_screens_bindings(monkeyp
             if tool == "get_claim":
                 return {
                     "claim_id": "C1",
+                    "claim_version": "a" * 64,
                     "product": "MOTOR",
                     "claim_type": "collision",
                     "claimed_amount": 5000,
@@ -35,14 +39,26 @@ def test_claim_detail_resolves_policy_from_claim_id_and_screens_bindings(monkeyp
             raise AssertionError(f"unexpected MCP tool: {tool}")
 
     monkeypatch.setattr(triage, "_mcp_read", ReadClient())
+    async def contract_version(_claim_id, _fingerprint):
+        return 7
 
-    detail = asyncio.run(triage.get_claim("C1"))
+    monkeypatch.setattr(triage, "_claim_contract_version", contract_version)
+
+    async def current_reviewer(_request):
+        return AuthReviewer(
+            "handler", "Aster", "reviewer", True, frozenset({"C1"}),
+            frozenset({"record_decision"}), 500000,
+        )
+
+    monkeypatch.setattr(triage, "get_current_reviewer", current_reviewer)
+    detail = asyncio.run(triage.get_claim("C1", Request({"type": "http", "headers": []})))
 
     assert calls == [
         ("get_claim", {"claim_id": "C1"}),
         ("get_policy", {"claim_id": "C1"}),
     ]
     assert detail.policy_number == "P1"
+    assert detail.claim_version == 7
     assert detail.policy == {
         "product": "MOTOR",
         "inception_date": "2026-01-01",

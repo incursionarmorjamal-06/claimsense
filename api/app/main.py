@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 from collections import defaultdict
@@ -10,14 +11,18 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
-
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg import AsyncConnection, Error
 
 from api.app.agent.graph import build_graph
-from api.app.routes.triage import drain_runs, router as triage_router
+from api.app.auth import ensure_bootstrap_reviewer
+from api.app.auth import router as auth_router
+from api.app.observability import flush_traces, instrumentation_error_count, is_enabled
+from api.app.routes.triage import drain_runs
+from api.app.routes.triage import router as triage_router
 from db.migrate import migrate
 
+logger = logging.getLogger(__name__)
 DATA_DIR = os.environ.get("DATA_DIR", "./data")
 MCP_URL = os.environ.get("MCP_URL", "http://localhost:8001/mcp")
 
@@ -26,20 +31,26 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(migrate)
     async with AsyncPostgresSaver.from_conn_string(os.environ["DATABASE_URL"]) as saver:
         await saver.setup()
+        await ensure_bootstrap_reviewer()
         app.state.graph = build_graph(checkpointer=saver)
         try:
             yield
         finally:
             await drain_runs()
+            try:
+                await asyncio.wait_for(asyncio.to_thread(flush_traces), timeout=5)
+            except TimeoutError:
+                logger.warning("Timed out while flushing Langfuse observations at shutdown")
 
 
 app = FastAPI(title="ClaimSense API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"],
                    allow_methods=["*"], allow_headers=["*"])
 app.include_router(triage_router)
+app.include_router(auth_router)
 
 # simple in-process metrics
-_metrics = defaultdict(float)
+_metrics: defaultdict[str, float] = defaultdict(float)
 _started = time.time()
 
 
@@ -76,6 +87,12 @@ async def metrics():
         "# HELP claimsense_uptime_seconds Service uptime",
         "# TYPE claimsense_uptime_seconds gauge",
         f"claimsense_uptime_seconds {time.time() - _started:.0f}",
+        "# HELP claimsense_langfuse_enabled Whether privacy-minimized Langfuse tracing is enabled",
+        "# TYPE claimsense_langfuse_enabled gauge",
+        f"claimsense_langfuse_enabled {int(is_enabled())}",
+        "# HELP claimsense_langfuse_instrumentation_errors_total Langfuse instrumentation/configuration errors",
+        "# TYPE claimsense_langfuse_instrumentation_errors_total counter",
+        f"claimsense_langfuse_instrumentation_errors_total {instrumentation_error_count()}",
     ]
     for name, value in sorted(_metrics.items()):
         safe = name.replace("-", "_")

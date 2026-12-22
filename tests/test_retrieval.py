@@ -216,7 +216,12 @@ def test_restart_reproduces_ids_and_hashes(tmp_path):
     scope = _scope(store)
     first = retrieve(scope, "accidental damage", k=5, store=store)
     second = retrieve(scope, "accidental damage", k=5, store=CorpusStore(wd))
-    snap = lambda r: [(c.clause_id, c.policy_version, c.content_hash) for c in r.applicable_clauses]
+    def snap(result):
+        return [
+            (clause.clause_id, clause.policy_version, clause.content_hash)
+            for clause in result.applicable_clauses
+        ]
+
     assert snap(first) == snap(second)
     assert [h.clause_id for h in first.ranked_hits] == [h.clause_id for h in second.ranked_hits]
 

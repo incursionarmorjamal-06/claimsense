@@ -1,5 +1,4 @@
 import asyncio
-import json
 
 import pytest
 
@@ -34,7 +33,6 @@ def claim(**updates):
 
 
 def test_first_match_precedence_fraud_period_exclusion_missing():
-    base = claim(claimant_statement="I was drunk")
     fraud_policy = policy()
     history = [
         {"date": "2025-09-01"},
@@ -151,7 +149,7 @@ def test_motor_settlement_rounds_exact_half_rupee():
     assert "rounded settlement 532" in breakdown
 
 
-def run_graph(monkeypatch, input_claim, clause_ids):
+def run_graph(monkeypatch, input_claim, clause_ids, *, expect_stop=False):
     async def read(self, tool, args):
         if tool == "get_claim":
             return {
@@ -177,48 +175,76 @@ def run_graph(monkeypatch, input_claim, clause_ids):
     monkeypatch.setattr(graph, "retrieve_clauses_node", retrieve)
     workflow = graph.build_graph(read_only=True)
     result = asyncio.run(workflow.ainvoke({"claim_id": "C1"}))
-    assert not result.get("stop_reason")
+    if not expect_stop:
+        assert not result.get("stop_reason")
     assert not result.get("problems")
     return result
 
 
-def test_provider_outage_preserves_offline_exclusion(monkeypatch):
-    live_facts = []
+def test_provider_outage_fails_closed_without_offline_fallback(monkeypatch):
+    captured = []
 
-    def unavailable(messages):
-        evidence = json.loads(messages[-1]["content"].split("\n", 1)[1])
-        live_facts.append(evidence["facts"])
-        raise TimeoutError("test provider unavailable")
+    async def unavailable(screened_input, ranked_hits, budget, **kwargs):
+        captured.append((screened_input, ranked_hits, budget, kwargs))
+        return (
+            {"status": "provider_error", "error": "timeout"},
+            {"total_tokens": None, "cost_usd": None, "usage_status": "unknown"},
+        )
 
-    monkeypatch.setattr(graph.llm, "API_KEY", "test")
-    monkeypatch.setattr(graph.llm, "assess_completion", unavailable)
+    monkeypatch.setattr(graph.llm, "assess", unavailable)
     result = run_graph(
-        monkeypatch, claim(claimant_statement="I was drunk while driving."), ["MOTOR-4.1"]
+        monkeypatch, claim(claimant_statement="I was drunk while driving."),
+        ["MOTOR-4.1"], expect_stop=True,
     )
-    assert (result["decision"], result["primary_clause"], result["payout_amount"]) == (
-        "NOT_COVERED", "MOTOR-4.1", 0
-    )
+    assert result["stop_reason"] == "timeout"
+    assert "decision" not in result
     assert (result["usage_status"], result["tokens"], result["cost_usd"]) == (
         "unknown", None, None
     )
-    assert len(live_facts) == 1
-    assert {"exclusion_clause", "cover_clause"}.isdisjoint(live_facts[0])
-    assert any(event["data"].get("code") == "provider_unavailable" for event in result["events"])
+    assert len(captured) == 1
+    assert captured[0][2].max_cost_usd == 0.02
+    assert captured[0][3]["attempt_marker"] is None
+    assert any(event["data"].get("code") == "timeout" for event in result["events"])
+
+
+def test_model_cost_reservation_blocks_provider_call_before_send(monkeypatch):
+    calls = []
+
+    async def complete(self, request):
+        calls.append(request)
+        raise AssertionError("budget-exceeded assessment must not call the provider")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_PROVIDER", "openai-compatible")
+    monkeypatch.setenv("MAX_COST_USD_PER_CLAIM", "0")
+    monkeypatch.setattr(graph.llm.OpenAICompatibleProvider, "complete", complete)
+
+    result = run_graph(monkeypatch, claim(), ["MOTOR-2.1"], expect_stop=True)
+
+    assert result["stop_reason"] == "cost_budget_exceeded"
+    assert result["usage_status"] == "unknown"
+    assert result["tokens"] is None
+    assert result["cost_usd"] is None
+    assert not calls
 
 
 def test_assessor_denial_for_failed_cover_condition_is_preserved(monkeypatch):
     rationale = "The burglary did not involve forcible entry."
 
-    def assess(messages):
+    async def assess(screened_input, ranked_hits, budget, **kwargs):
         return {
+            "status": "ok",
             "decision": "NOT_COVERED",
             "primary_clause": "HOME-2.3",
             "cited_clauses": ["HOME-2.3"],
+            "missing_documents": [],
+            "fraud_indicators": [],
             "rationale": rationale,
-        }, {}
+            "exclusion_evidence": None,
+        }, {"total_tokens": 0, "cost_usd": 0.0, "usage_status": "offline"}
 
     monkeypatch.setattr(graph.llm, "API_KEY", "test")
-    monkeypatch.setattr(graph.llm, "assess_completion", assess)
+    monkeypatch.setattr(graph.llm, "assess", assess)
     result = run_graph(
         monkeypatch,
         claim(product="HOME", claim_type="burglary", documents_received=["fir"],

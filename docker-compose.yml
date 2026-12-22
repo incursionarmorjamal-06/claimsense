@@ -1,3 +1,31 @@
+x-langfuse-common: &langfuse-common
+  NEXTAUTH_URL: ${LANGFUSE_NEXTAUTH_URL:-http://localhost:3000}
+  DATABASE_URL: postgresql://postgres:${LANGFUSE_POSTGRES_PASSWORD:-langfuse-local-postgres}@langfuse-postgres:5432/postgres
+  SALT: ${LANGFUSE_SALT:-langfuse-local-salt}
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+  CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+  CLICKHOUSE_USER: langfuse
+  CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-langfuse-local-clickhouse}
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_MINIO_ROOT_USER:-langfuse}
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_ROOT_PASSWORD:-langfuse-local-minio}
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_MINIO_ROOT_USER:-langfuse}
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_ROOT_PASSWORD:-langfuse-local-minio}
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  REDIS_HOST: langfuse-redis
+  REDIS_PORT: 6379
+  REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:-langfuse-local-redis}
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -97,7 +125,23 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
       MAX_COST_USD_PER_CLAIM: ${MAX_COST_USD_PER_CLAIM:-0.02}
+      MAX_INPUT_CHARS: ${MAX_INPUT_CHARS:-20000}
+      CLAIMSENSE_PROFILE: ${CLAIMSENSE_PROFILE:-interactive}
       SIMULATED_REVIEWER_IDS: ${SIMULATED_REVIEWER_IDS:-handler}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      JWT_TTL_SECONDS: ${JWT_TTL_SECONDS:-28800}
+      SIMULATED_AUTH_ENABLED: ${SIMULATED_AUTH_ENABLED:-false}
+      AUTH_BOOTSTRAP_REVIEWER_ID: ${AUTH_BOOTSTRAP_REVIEWER_ID:-handler}
+      AUTH_BOOTSTRAP_PASSWORD: ${AUTH_BOOTSTRAP_PASSWORD:?set AUTH_BOOTSTRAP_PASSWORD in .env}
+      AUTH_BOOTSTRAP_ORGANIZATION: ${AUTH_BOOTSTRAP_ORGANIZATION:-Aster}
+      AUTH_BOOTSTRAP_CLAIM_IDS: ${AUTH_BOOTSTRAP_CLAIM_IDS:-CLM-20260001}
+      AUTH_BOOTSTRAP_PAYOUT_LIMIT: ${AUTH_BOOTSTRAP_PAYOUT_LIMIT:-500000}
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+      LANGFUSE_BASE_URL: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_INIT_PROJECT_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_INIT_PROJECT_SECRET_KEY:-}
+      LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-local}
+      LANGFUSE_RELEASE: ${CLAIMSENSE_IMAGE_TAG:-local}
     volumes:
       - runtime-data:/data:ro
     ports:
@@ -109,6 +153,9 @@ services:
         condition: service_completed_successfully
       claims-mcp:
         condition: service_healthy
+    networks:
+      - default
+      - langfuse-internal
     healthcheck:
       test:
         - CMD
@@ -149,6 +196,9 @@ services:
       MCP_URL: http://claims-mcp:8001/mcp
       MCP_PAYOUT_TOKEN: ${MCP_PAYOUT_TOKEN:?set MCP_PAYOUT_TOKEN in .env}
       MCP_PAYOUT_SIMULATOR_DB: /simulator/payouts.sqlite
+      REDIS_URL: redis://:${REDIS_PASSWORD:-claimsense-dispatch-local}@claimsense-redis:6379/0
+      REDIS_PAYOUT_STREAM: claimsense:payouts
+      REDIS_PAYOUT_GROUP: payout-workers
     volumes:
       - payout-simulator:/simulator
     depends_on:
@@ -156,8 +206,168 @@ services:
         condition: service_healthy
       claims-mcp:
         condition: service_healthy
+      claimsense-redis:
+        condition: service_healthy
+    networks:
+      - dispatch-internal
+    restart: unless-stopped
+
+  claimsense-redis:
+    image: redis:7
+    profiles: ["dispatch"]
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-claimsense-dispatch-local}", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - claimsense-redis-data:/data
+    networks:
+      - dispatch-internal
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  langfuse-postgres:
+    image: postgres:17
+    profiles: ["observability"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${LANGFUSE_POSTGRES_PASSWORD:-langfuse-local-postgres}
+      POSTGRES_DB: postgres
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - langfuse-postgres-data:/var/lib/postgresql/data
+    networks: ["langfuse-internal"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:26.3.62.3
+    profiles: ["observability"]
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-langfuse-local-clickhouse}
+    volumes:
+      - langfuse-clickhouse-data:/var/lib/clickhouse
+      - langfuse-clickhouse-logs:/var/log/clickhouse-server
+    networks: ["langfuse-internal"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  langfuse-minio:
+    image: cgr.dev/chainguard/minio
+    profiles: ["observability"]
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: ${LANGFUSE_MINIO_ROOT_USER:-langfuse}
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_MINIO_ROOT_PASSWORD:-langfuse-local-minio}
+    ports:
+      - "${LANGFUSE_BIND_ADDRESS:-127.0.0.1}:${LANGFUSE_MINIO_PUBLISHED_PORT:-9090}:9000"
+      - "${LANGFUSE_BIND_ADDRESS:-127.0.0.1}:${LANGFUSE_MINIO_CONSOLE_PORT:-9091}:9001"
+    volumes:
+      - langfuse-minio-data:/data
+    networks: ["langfuse-internal"]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  langfuse-redis:
+    image: redis:7
+    profiles: ["observability"]
+    command: ["redis-server", "--requirepass", "${LANGFUSE_REDIS_AUTH:-langfuse-local-redis}", "--maxmemory-policy", "noeviction"]
+    environment:
+      REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:-langfuse-local-redis}
+    volumes:
+      - langfuse-redis-data:/data
+    networks: ["langfuse-internal"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_AUTH\" ping | grep -q PONG"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+    restart: unless-stopped
+
+  langfuse-worker:
+    image: docker.langfuse.com/langfuse/langfuse-worker:${LANGFUSE_VERSION:-4.75.0}
+    profiles: ["observability"]
+    environment:
+      <<: *langfuse-common
+    depends_on:
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+    networks: ["langfuse-internal"]
+    restart: unless-stopped
+
+  langfuse-web:
+    image: docker.langfuse.com/langfuse/langfuse:${LANGFUSE_VERSION:-4.75.0}
+    profiles: ["observability"]
+    environment:
+      <<: *langfuse-common
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-langfuse-local-nextauth}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://localhost:${LANGFUSE_MINIO_PUBLISHED_PORT:-9090}
+      LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-claimsense-org}
+      LANGFUSE_INIT_ORG_NAME: ${LANGFUSE_INIT_ORG_NAME:-ClaimSense}
+      LANGFUSE_INIT_PROJECT_ID: ${LANGFUSE_INIT_PROJECT_ID:-claimsense-project}
+      LANGFUSE_INIT_PROJECT_NAME: ${LANGFUSE_INIT_PROJECT_NAME:-ClaimSense Triage}
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_INIT_PROJECT_PUBLIC_KEY:-pk-lf-local}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_INIT_PROJECT_SECRET_KEY:-sk-lf-local}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-admin@claimsense.invalid}
+      LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-ClaimSense Operator}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-claimsense-local-admin}
+    ports:
+      - "${LANGFUSE_BIND_ADDRESS:-127.0.0.1}:${LANGFUSE_PUBLISHED_PORT:-3000}:3000"
+    depends_on:
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+    networks: ["langfuse-internal"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/public/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
 
 volumes:
   postgres-data:
   runtime-data:
   payout-simulator:
+  claimsense-redis-data:
+  langfuse-postgres-data:
+  langfuse-clickhouse-data:
+  langfuse-clickhouse-logs:
+  langfuse-minio-data:
+  langfuse-redis-data:
+
+networks:
+  langfuse-internal:
+    internal: true
+  dispatch-internal:
+    internal: true
