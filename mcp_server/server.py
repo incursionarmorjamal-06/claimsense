@@ -9,6 +9,7 @@ from functools import cache
 from pathlib import Path
 from typing import Protocol
 
+import psycopg
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken, TokenVerifier
@@ -17,8 +18,12 @@ from pydantic import BaseModel
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from api.app.agent.rules import count_recent_claims
-from api.app.guards.guardrails import screen_claimant_text
+from backend.app.agent.rules import count_recent_claims
+from backend.app.approval.postgres import PostgresApprovalBackend
+from backend.app.approval.service import CommitReceipt as LedgerReceipt
+from backend.app.approval.service import ReviewError
+from backend.app.guards.guardrails import screen_claimant_text
+from backend.app.persistence.runtime import production_mode, verify_runtime_dsn
 from mcp_server.dispatch import DeliveryState, Dispatcher
 from mcp_server.outbox import PostgresOutbox
 from mcp_server.simulator import PayoutSimulator
@@ -58,7 +63,7 @@ class ApprovalDenied(Exception):
 class ApprovalService(Protocol):
     def commit(
         self, approval_id: str, action_kind: str, *, expected_claim_id: str,
-    ) -> CommitReceipt:
+    ) -> CommitReceipt | LedgerReceipt:
         """Enforce claim binding inside the 03B transaction."""
         ...
 
@@ -118,6 +123,57 @@ class ClaimEvidence:
         raise _error("claim_unavailable")
 
 
+    def open_claims(self) -> list[dict]:
+        return [
+            row for row in self.rows("claims.json")
+            if row["claim_id"] in self.allowed_claims and row["status"] == "open"
+        ]
+
+    def policies_for(self, policy_number: str) -> list[dict]:
+        return [row for row in self.rows("policies.json") if row["policy_number"] == policy_number]
+
+    def history_dates(self, customer_id: str) -> list[str]:
+        return [row["date"] for row in self.rows("claim_history.json") if row["customer_id"] == customer_id]
+
+
+class PostgresClaimEvidence(ClaimEvidence):
+    """Read provisioned claim evidence with the separate read-only database login."""
+
+    def __init__(self, data_dir: Path, allowed_claims: frozenset[str], dsn: str):
+        super().__init__(data_dir, allowed_claims)
+        self.dsn = dsn
+
+    def claim(self, claim_id: str) -> dict:
+        if claim_id not in self.allowed_claims:
+            raise _error("claim_unavailable")
+        with psycopg.connect(self.dsn, connect_timeout=5) as db:
+            row = db.execute("SELECT payload FROM claims WHERE claim_id=%s", (claim_id,)).fetchone()
+        if row is None:
+            raise _error("claim_unavailable")
+        return dict(row[0])
+
+    def open_claims(self) -> list[dict]:
+        with psycopg.connect(self.dsn, connect_timeout=5) as db:
+            return [
+                dict(payload) for (payload,) in db.execute(
+                    "SELECT payload FROM claims WHERE status='open' AND claim_id=ANY(%s) ORDER BY claim_id",
+                    (sorted(self.allowed_claims),),
+                )
+            ]
+
+    def policies_for(self, policy_number: str) -> list[dict]:
+        with psycopg.connect(self.dsn, connect_timeout=5) as db:
+            return [dict(payload) for (payload,) in db.execute(
+                "SELECT payload FROM policy_records WHERE policy_number=%s", (policy_number,),
+            )]
+
+    def history_dates(self, customer_id: str) -> list[str]:
+        with psycopg.connect(self.dsn, connect_timeout=5) as db:
+            return [day.isoformat() for (day,) in db.execute(
+                "SELECT claim_date FROM claim_history WHERE customer_id=%s", (customer_id,),
+            )]
+
+
 def create_server(
     *, tokens: dict[str, str], evidence: ClaimEvidence,
     approvals: ApprovalService | None = None,
@@ -135,8 +191,7 @@ def create_server(
         _require("claims:read")
         return [
             _project(row, CLAIM_FIELDS)
-            for row in evidence.rows("claims.json")
-            if row["claim_id"] in evidence.allowed_claims and row["status"] == "open"
+            for row in evidence.open_claims()
         ]
 
     @mcp.tool
@@ -163,9 +218,7 @@ def create_server(
         """Resolve the current policy through an authorized claim."""
         _require("claims:read")
         claim = evidence.claim(claim_id)
-        for row in evidence.rows("policies.json"):
-            if row["policy_number"] != claim["policy_number"]:
-                continue
+        for row in evidence.policies_for(claim["policy_number"]):
             product = row["product"]
             if row.get("customer_id") != claim["customer_id"] or product != claim.get("product"):
                 break
@@ -193,8 +246,7 @@ def create_server(
         """Return the scoped prior-claim count for the GEN-3.1 review window."""
         _require("claims:read")
         claim = evidence.claim(claim_id)
-        dates = (row["date"] for row in evidence.rows("claim_history.json")
-                 if row["customer_id"] == claim["customer_id"])
+        dates = evidence.history_dates(claim["customer_id"])
         return {"prior_claim_count": count_recent_claims(claim["incident_date"], dates)}
 
     def approval_service(approval_id: str) -> ApprovalService:
@@ -204,7 +256,7 @@ def create_server(
             raise _error("approval_service_unavailable", retryable=True)
         return approvals
 
-    def approval_error(exc: ApprovalDenied) -> ToolError:
+    def approval_error(exc: ApprovalDenied | ReviewError) -> ToolError:
         code = str(exc)
         if code not in {
             "missing_approval", "approval_not_found", "claim_mismatch", "wrong_action",
@@ -220,15 +272,16 @@ def create_server(
         _require("claims:decide")
         service = approval_service(approval_id)
         try:
-            return service.commit(approval_id, "record_decision", expected_claim_id=claim_id)
-        except ApprovalDenied as exc:
+            receipt = service.commit(approval_id, "record_decision", expected_claim_id=claim_id)
+            return CommitReceipt(outcome_id=receipt.outcome_id, action_ids=list(receipt.action_ids))
+        except (ApprovalDenied, ReviewError) as exc:
             raise approval_error(exc) from exc
 
     def reject_disabled_action(claim_id: str, approval_id: str, action_kind: str) -> None:
         service = approval_service(approval_id)
         try:
             service.authorize(approval_id, action_kind, expected_claim_id=claim_id)
-        except ApprovalDenied as exc:
+        except (ApprovalDenied, ReviewError) as exc:
             raise approval_error(exc) from exc
         raise _error("policy_disabled")
 
@@ -263,12 +316,19 @@ def create_server(
 
 @cache
 def _runtime_app():
-    evidence = ClaimEvidence(
-        Path(os.environ.get("DATA_DIR", "./data")),
-        frozenset(value.strip() for value in os.environ.get("MCP_READ_CLAIM_IDS", "").split(",")
-                  if value.strip()),
-    )
+    data_dir = Path(os.environ.get("DATA_DIR", "./data"))
+    allowed_claims = frozenset(value.strip() for value in os.environ.get("MCP_READ_CLAIM_IDS", "").split(",")
+                               if value.strip())
     dsn = os.environ.get("DATABASE_URL")
+    evidence: ClaimEvidence
+    if production_mode():
+        dsn = os.environ["DATABASE_URL"]
+        evidence_dsn = os.environ["EVIDENCE_DATABASE_URL"]
+        verify_runtime_dsn(dsn, "claimsense_decision_runtime")
+        verify_runtime_dsn(evidence_dsn, "claimsense_evidence_runtime")
+        evidence = PostgresClaimEvidence(data_dir, allowed_claims, evidence_dsn)
+    else:
+        evidence = ClaimEvidence(data_dir, allowed_claims)
     simulator_path = os.environ.get("MCP_PAYOUT_SIMULATOR_DB")
     outbox = dispatcher = None
     if dsn and simulator_path:
@@ -276,7 +336,7 @@ def _runtime_app():
         dispatcher = Dispatcher(outbox, PayoutSimulator(Path(simulator_path), outbox.active_payout))
     mcp = create_server(
         tokens=dict(os.environ), evidence=evidence, outbox=outbox,
-        dispatcher=dispatcher,
+        dispatcher=dispatcher, approvals=PostgresApprovalBackend(dsn) if dsn else None,
     )
     return mcp.http_app(path="/mcp", transport="streamable-http", stateless_http=True)
 

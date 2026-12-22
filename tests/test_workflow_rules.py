@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from api.app.agent import graph, rules
-from api.app.guards.guardrails import validate_output
+from backend.app.agent import graph, rules
+from backend.app.guards.guardrails import validate_output
 
 
 def policy(**updates):
@@ -87,6 +87,14 @@ def test_single_fraud_indicator_does_not_refer():
     )
     assert result["decision"] == "COVERED"
     assert result["fraud_indicators"] == ["a"]
+
+
+def test_claim_facts_prioritize_each_applicable_clause():
+    out_of_period = claim(incident_date="2025-12-31", documents_received=[])
+    assert rules.priority_clause_ids(out_of_period, policy(), fraud_indicator_count=2) == [
+        "GEN-3.1", "GEN-1.1", "GEN-2.1", "MOTOR-2.1",
+    ]
+    assert rules.priority_clause_ids(claim(), policy(), fraud_indicator_count=1) == ["MOTOR-2.1"]
 
 
 def test_motor_depreciation_thresholds_and_caps():

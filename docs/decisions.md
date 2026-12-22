@@ -41,3 +41,17 @@ A live provider failure emits `provider_unavailable` and uses offline assessment
 with the screened evidence and offline rule hints. Usage for the failed live
 request is recorded as unknown. The approved transaction boundary remains
 `record_decision`.
+
+## ADR-5: Dedicated agent-worker executes LangGraph runs from a Postgres queue
+API run requests enqueue `triage_jobs` rows; `agent-worker` containers claim them
+with `FOR UPDATE SKIP LOCKED` and fenced leases, execute the shared graph, and
+publish events to `triage_events` exactly as inline execution did. SSE replay,
+approval resume, cancellation (a cooperative flag checked between node updates),
+and idempotent starts are unchanged at the HTTP boundary.
+`AGENT_EXECUTION=inline` preserves the previous in-process mode for local
+development and tests.
+
+This supersedes the architecture note deferring an execution pool until
+measured necessary: Jamal directed worker isolation for the demo so API
+replicas stay request-scoped and worker crashes are recoverable through lease
+reclaim plus Postgres checkpoints. Redis Streams remains payout-dispatch only.

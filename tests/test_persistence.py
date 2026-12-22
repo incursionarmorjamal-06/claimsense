@@ -15,7 +15,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from api.app.persistence import (
+from backend.app.persistence import (
     ActiveRunConflict,
     DatasetConflictError,
     DatasetImportError,
@@ -26,8 +26,8 @@ from api.app.persistence import (
     UnknownClaim,
     import_dataset,
 )
-from api.app.persistence.checkpointer import postgres_checkpointer
-from api.app.persistence.recovery import recover_expired_runs
+from backend.app.persistence.checkpointer import postgres_checkpointer
+from backend.app.persistence.recovery import recover_expired_runs
 from db.migrate import migrate
 
 
@@ -152,6 +152,10 @@ def test_numbered_migrations_are_repeatable(postgres_url):
             (4, "004_runtime_roles.sql"),
             (5, "005_auth.sql"),
             (6, "006_api_contract_versions.sql"),
+            (7, "007_payout_dispatch.sql"),
+            (8, "008_production_runtime.sql"),
+            (9, "009_role_expansion.sql"),
+            (10, "010_agent_jobs.sql"),
         ]
         assert conn.execute(
             "SELECT extname FROM pg_extension WHERE extname = 'vector'"

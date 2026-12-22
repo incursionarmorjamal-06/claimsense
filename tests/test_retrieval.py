@@ -9,6 +9,7 @@ key-free.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from datetime import date
@@ -16,21 +17,21 @@ from pathlib import Path
 
 import pytest
 
-from api.app.retrieval import (
+from backend.app.retrieval import (
     NoApplicableClausesError,
     RetrievalScope,
     retrieve,
     scope_for_policy,
 )
-from api.app.retrieval.manifest import (
+from backend.app.retrieval.manifest import (
     ManifestError,
     default_manifest,
     load_manifest,
     manifest_path_for,
     write_default_manifest,
 )
-from api.app.retrieval.service import UnknownScopeError
-from api.app.retrieval.store import CorpusStore
+from backend.app.retrieval.service import UnknownScopeError
+from backend.app.retrieval.store import CorpusStore
 
 GENERAL_MD = """# General Conditions
 
@@ -104,6 +105,60 @@ def test_returns_hits_and_full_clause_map(corpus):
     for c in result.applicable_clauses:
         assert c.policy_version
         assert len(c.content_hash) == 64
+
+
+def test_offline_workflow_prioritizes_claim_facts_and_checks_revision(tmp_path, monkeypatch):
+    from backend.app.agent import graph
+    from backend.app.retrieval.embed import EMBEDDING_MODEL
+
+    root = _write_corpus(tmp_path)
+    revision = next(e["revision"] for e in default_manifest(root)["entries"]
+                    if e["product"] == "MOTOR")
+    monkeypatch.setattr(graph, "DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("EMBEDDING_MODEL", EMBEDDING_MODEL)
+    query = "MOTOR collision coverage exclusion settlement "
+    store = CorpusStore(root, allow_demo_default=True)
+    expected = retrieve(_scope(store), query, store=store, ranking="bm25",
+                        priority_ids=["GEN-2.1", "MOTOR-2.1"])
+    events = []
+    monkeypatch.setattr(graph, "_emit", lambda _state, event, payload: events.append((event, payload)))
+    state = {
+        "steps": 0,
+        "claim": {"product": "MOTOR", "claim_type": "collision", "incident_date": "2026-06-01",
+                  "documents_received": ["driving_licence", "registration_certificate"]},
+        "policy": {"product": "MOTOR", "policy_version": revision, "inception_date": "2026-06-01",
+                   "expiry_date": "2027-05-31"},
+    }
+    result = asyncio.run(graph.retrieve_clauses_node(state))
+    assert [(p["clause_id"], p["score"]) for event, p in events if event == "evidence"] == [
+        (hit.clause_id, hit.score) for hit in expected.ranked_hits
+    ]
+    assert result["retrieved_ids"] == {row.clause_id for row in expected.applicable_clauses}
+    assert [row["clause_id"] for row in result["retrieved"][:2]] == ["GEN-2.1", "MOTOR-2.1"]
+    assert not manifest_path_for(root).exists()
+
+    stale_state = {**state, "policy": {**state["policy"], "policy_version": "stale-revision"}}
+    events.clear()
+    result = asyncio.run(graph.retrieve_clauses_node(stale_state))
+    assert result["stop_reason"] == "policy_wording_unavailable"
+    assert all(event != "evidence" for event, _ in events)
+
+
+def test_priority_clauses_stay_in_scope_and_keep_search_order(corpus):
+    _, _, store = corpus
+    scope = _scope(store)
+    query = "accidental damage alcohol"
+    baseline = retrieve(scope, query, store=store, ranking="bm25")
+    result = retrieve(scope, query, k=3, store=store, ranking="bm25",
+                      priority_ids=["HOME-2.1", "GEN-2.1", "GEN-2.1"])
+
+    assert [hit.clause_id for hit in result.ranked_hits] == [
+        "GEN-2.1", *(hit.clause_id for hit in baseline.ranked_hits[:2])
+    ]
+    assert result.ranked_hits[0].score == 0.0
+    assert {row.clause_id for row in result.applicable_clauses} == {
+        row.clause_id for row in baseline.applicable_clauses
+    }
 
 
 def test_general_clause_is_citable(corpus):
@@ -262,7 +317,7 @@ class TestPostgresStore:
         dsn = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
         if not dsn:
             pytest.skip("TEST_DATABASE_URL or DATABASE_URL is required for pgvector integration")
-        from api.app.retrieval.store import PostgresStore
+        from backend.app.retrieval.store import PostgresStore
         from scripts.import_policy import import_corpus
 
         wd = _write_corpus(tmp_path)
@@ -292,3 +347,35 @@ class TestPostgresStore:
         assert result.ranked_hits[0].clause_id == "MOTOR-2.1"
         assert result.ranked_hits[0].policy_version == rev
         assert len(result.ranked_hits[0].content_hash) == 64
+
+
+def test_openai_embedding_request_keeps_index_order_and_validates_dimensions(monkeypatch):
+    import httpx
+
+    from backend.app.retrieval import embed
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-provider-key")
+    monkeypatch.setenv("EMBEDDING_MODEL", "text-embedding-3-small")
+    monkeypatch.setenv("EMBEDDING_BASE_URL", "https://embedding.example/v1")
+    model = embed.configured_model()
+    dims = embed.EMBEDDING_DIMS
+    response_rows = [
+        {"index": 1, "embedding": [0, 7] + [0] * (dims - 2)},
+        {"index": 0, "embedding": [9] + [0] * (dims - 1)},
+    ]
+
+    def post(url, *, headers, json, timeout):
+        assert url == "https://embedding.example/v1/embeddings"
+        assert headers == {"Authorization": "Bearer test-provider-key"}
+        assert json == {"model": model, "input": ["one clause", "another clause"],
+                        "dimensions": dims, "encoding_format": "float"}
+        assert timeout > 0
+        return httpx.Response(200, json={"data": response_rows}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(embed.httpx, "post", post)
+    assert [vec[:2] for vec in embed.embed_batch(["one clause", "another clause"], model)] == [
+        [1, 0], [0, 1],
+    ]
+    response_rows[0]["embedding"] = [1, 0]
+    with pytest.raises(embed.EmbeddingError, match="embedding_provider_failed"):
+        embed.embed_batch(["one clause", "another clause"], model)

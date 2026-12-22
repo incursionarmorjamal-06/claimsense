@@ -2,8 +2,8 @@ import asyncio
 
 from starlette.requests import Request
 
-from api.app.auth import AuthReviewer
-from api.app.routes import triage
+from backend.app.auth import AuthReviewer
+from backend.app.routes import triage
 
 
 def test_claim_detail_resolves_policy_from_claim_id_and_screens_bindings(monkeypatch):
@@ -66,3 +66,36 @@ def test_claim_detail_resolves_policy_from_claim_id_and_screens_bindings(monkeyp
         "sum_insured": 50000,
         "deductible": 1000,
     }
+
+
+def test_production_configuration_rejects_simulated_auth_and_migrator(monkeypatch):
+    import pytest
+
+    from backend.app.main import _validate_production_api
+
+    monkeypatch.setenv("SIMULATED_AUTH_ENABLED", "true")
+    with pytest.raises(RuntimeError, match="authenticated reviewers"):
+        _validate_production_api("unused")
+
+    monkeypatch.setenv("SIMULATED_AUTH_ENABLED", "false")
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", "unused")
+    with pytest.raises(RuntimeError, match="outside the production API"):
+        _validate_production_api("unused")
+
+
+def test_production_configuration_rejects_plaintext_embedding_endpoint(monkeypatch):
+    import pytest
+
+    from backend.app.main import _validate_production_api
+
+    for name in ("SIMULATED_AUTH_ENABLED", "AUTH_BOOTSTRAP_PASSWORD", "MIGRATION_DATABASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CLAIMSENSE_PROFILE", "interactive")
+    monkeypatch.setenv("JWT_SECRET", "x" * 32)
+    monkeypatch.setenv("OPENAI_API_KEY", "unused-test-key")
+    monkeypatch.setenv("LLM_PROVIDER", "auto")
+    monkeypatch.setenv("LLM_BASE_URL", "https://chat.example/v1")
+    monkeypatch.setenv("EMBEDDING_MODEL", "text-embedding-3-small")
+    monkeypatch.setenv("EMBEDDING_BASE_URL", "http://embedding.example/v1")
+    with pytest.raises(RuntimeError, match="Production embeddings require an HTTPS"):
+        _validate_production_api("unused")

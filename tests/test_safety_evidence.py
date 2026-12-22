@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
-from api.app.agent import graph
+from backend.app.agent import graph
 
 
 @pytest.mark.parametrize("invalid_field", [None, "unknown_nested_field", "policy_scope", "vehicle_age"])

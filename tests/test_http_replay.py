@@ -8,8 +8,8 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from starlette.requests import Request
 
-from api.app.auth import AuthReviewer
-from api.app.routes import triage
+from backend.app.auth import AuthReviewer
+from backend.app.routes import triage
 
 
 def _authorized_request(monkeypatch, claim_ids=frozenset({"claim-1"})):
@@ -46,12 +46,12 @@ class FakeJournal:
         return False
 
     async def execute(self, query, params=()):
+        if "pg_advisory_xact_lock_shared" in query:
+            assert params == ("triage-events:thread-1",)
+            return FakeResult()
         if "FROM triage_starts" in query:
             if "SELECT claim_id" in query:
                 return FakeResult([("claim-1",)] if params == ("thread-1", "key-1") else [])
-            if "FOR SHARE" in query:
-                claim_id, thread_id = params
-                return FakeResult([(thread_id,)] if (claim_id, thread_id) == ("claim-1", "thread-1") else [])
             if "claim_id=%s" in query:
                 if len(params) == 3:
                     claim_id, thread_id, request_key = params
@@ -276,6 +276,7 @@ def test_approval_binds_reviewer_header_and_streams_result(monkeypatch):
         tasks=[SimpleNamespace(interrupts=[{}])],
         created_at=datetime.now(timezone.utc).isoformat(),
         values={
+            "claim_id": "claim-1",
             "claim": {"claim_version": "a" * 64},
             "decision": "COVERED",
             "payout_amount": 1000,
@@ -293,11 +294,14 @@ def test_approval_binds_reviewer_header_and_streams_result(monkeypatch):
     async def open_journal():
         return journal
 
-    def launch(graph, thread_id, command):
+    async def launch(graph, thread_id, command):
+        assert command.resume["approval_id"] == "durable-approval"
         journal.events.append((2, "done", {"status": "recorded"}))
 
     monkeypatch.setattr(triage, "_journal", open_journal)
     monkeypatch.setattr(triage, "_launch", launch)
+    monkeypatch.setattr(triage, "stage_approval", lambda *_: "durable-approval")
+    monkeypatch.setenv("DATABASE_URL", "test-dsn")
     monkeypatch.setattr(triage, "_running", {})
     monkeypatch.setattr(triage, "_claim_contract_version", lambda *_: _async_value(7))
     monkeypatch.setattr(

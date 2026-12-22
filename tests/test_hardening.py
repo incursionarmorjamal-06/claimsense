@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 from starlette.requests import Request
 
-from api.app.agent import graph
-from api.app.auth import AuthReviewer
-from api.app.routes import triage
+from backend.app.agent import graph
+from backend.app.auth import AuthReviewer
+from backend.app.retrieval.manifest import default_manifest
+from backend.app.routes import triage
 from eval.harness import aggregate, score_case
 
 
@@ -71,8 +72,11 @@ def test_assessment_uses_read_tools_without_creating_a_checkpoint(monkeypatch, t
 
 def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
     import httpx
+    import psycopg
     from fastapi import FastAPI
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    from backend.app.approval.postgres import PostgresApprovalBackend
 
     data_dir = Path(graph.DATA_DIR)
     claims = json.loads((data_dir / "claims.json").read_text())
@@ -84,13 +88,28 @@ def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
     monkeypatch.setenv("SIMULATED_AUTH_ENABLED", "true")
     monkeypatch.setenv("SIMULATED_CLAIM_IDS", claim_id)
     claim["claim_version"] = "a" * 64
-    policy = {**policies[claim["policy_number"]], "claim_id": claim_id}
+    revision = next(entry["revision"] for entry in default_manifest(data_dir / "policy_wordings")["entries"]
+                    if entry["product"] == claim["product"])
+    policy = {**policies[claim["policy_number"]], "claim_id": claim_id, "policy_version": revision}
     commits = []
+    backend = PostgresApprovalBackend(postgres_url)
+    with psycopg.connect(postgres_url) as db:
+        db.execute("INSERT INTO claims (claim_id, claim_version) VALUES (%s,%s)",
+                   (claim_id, claim["claim_version"]))
+        db.execute(
+            """INSERT INTO reviewers
+                   (reviewer_id, password_hash, organization, role, claim_ids, action_kinds, payout_limit)
+               VALUES ('handler','fixture','Aster','reviewer',%s,ARRAY['record_decision'],500000)""",
+            ([claim_id],),
+        )
 
     async def tools(self, name, args=None):
         if name == "record_decision":
             commits.append(args)
-            return {}
+            receipt = await asyncio.to_thread(
+                backend.commit, args["approval_id"], name, expected_claim_id=args["claim_id"],
+            )
+            return {"outcome_id": receipt.outcome_id, "action_ids": list(receipt.action_ids)}
         return {"get_claim": claim, "get_policy": policy,
                 "get_claim_history": {"prior_claim_count": 0}}[name]
 
@@ -146,10 +165,16 @@ def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
             assert not commits
             stale = await client.post(endpoint, headers=headers, json=payload)
             assert stale.status_code == 409
-            accepted = await client.post(endpoint, headers=headers, json={
-                **payload, "expected_proposal_version": revised["proposal_version"]})
+            approve_revision = {**payload, "expected_proposal_version": revised["proposal_version"]}
+            accepted = await client.post(endpoint, headers=headers, json=approve_revision)
             assert '"status": "recorded"' in accepted.text
-            assert len(commits) == 1 and commits[0]["payout_amount"] == 1
+            retry = await client.post(endpoint, headers=headers, json=approve_revision)
+            assert '"status": "recorded"' in retry.text
+            assert len(commits) == 1 and set(commits[0]) == {"claim_id", "approval_id"}
+            first_id = commits[0]["approval_id"]
+            assert backend.commit(first_id, "record_decision", expected_claim_id=claim_id).action_ids
+            with psycopg.connect(postgres_url) as db:
+                assert db.execute("SELECT amount FROM payout_outbox").fetchall() == [(1,)]
 
     async def run():
         async with AsyncPostgresSaver.from_conn_string(postgres_url) as saver:

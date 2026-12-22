@@ -110,14 +110,14 @@ BM25 ranks clause evidence. The full product and GENERAL clause set remains avai
 
 FastMCP serves streamable HTTP at `/mcp` and checks scopes for each tool. Outcome writes use per-thread action keys and scan the target JSONL file before appending. Decision and payout use separate calls. Concurrent deduplication and recovery after a partial write remain unverified.
 
-[Workflow and approval branches](../api/app/agent/graph.py) · [MCP tools and outbox](../mcp_server/server.py) · [Decision records](decisions.md)
+[Workflow and approval branches](../backend/app/agent/graph.py) · [MCP tools and outbox](../mcp_server/server.py) · [Decision records](decisions.md)
 
 ## Repository map
 
 | Path | Role |
 | --- | --- |
 | [`frontend/src/`](../frontend/src/) | Claims queue, detail, stream parser, recommendation, and approval UI |
-| [`api/app/`](../api/app/) | FastAPI routes and contracts, LangGraph, retrieval, model adapter, and guards |
+| [`backend/app/`](../backend/app/) | FastAPI routes and contracts, LangGraph, retrieval, model adapter, and guards |
 | [`mcp_server/`](../mcp_server/) | Claims tools, bearer scopes, and outcome storage |
 | [`data/`](../data/) | Synthetic fixtures, policy wordings, and evaluation labels. Runtime writes go to the outbox. |
 | [`eval/`](../eval/) and [`tests/`](../tests/) | Golden dataset, scoring harness, and unit tests |

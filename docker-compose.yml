@@ -7,6 +7,8 @@ x-langfuse-common: &langfuse-common
   CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
   CLICKHOUSE_URL: http://langfuse-clickhouse:8123
   CLICKHOUSE_USER: langfuse
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  CLICKHOUSE_MIGRATION_CLUSTER_ENABLED: "false"
   CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-langfuse-local-clickhouse}
   LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
   LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
@@ -43,15 +45,18 @@ services:
       start_period: 5s
 
   bootstrap:
-    image: claimsense-api:${CLAIMSENSE_IMAGE_TAG:-local}
+    image: claimsense-backend:${CLAIMSENSE_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: api/Dockerfile
+      dockerfile: backend/Dockerfile
     environment:
       DATABASE_URL: postgresql://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/claimsense
       DATA_DIR: /tmp/claimsense-seed
       DATA_SEED: ${DATA_SEED:-42}
       DATA_CLAIMS: ${DATA_CLAIMS:-60}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-hash-embedding-v1}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.openai.com/v1}
     volumes:
       - runtime-data:/runtime-data
     depends_on:
@@ -68,7 +73,7 @@ services:
         python scripts/generate_claims_data.py --seed "$${DATA_SEED}" --claims "$${DATA_CLAIMS}" --out "$$seed_dir"
         python scripts/import_policy.py --data-dir "$$seed_dir" --emit-manifest
         python scripts/import_policy.py --data-dir "$$seed_dir"
-        python -c 'import os; from api.app.persistence.datasets import import_dataset; print(import_dataset(os.environ["DATA_DIR"], os.environ["DATABASE_URL"]))'
+        python -c 'import os; from backend.app.persistence.datasets import import_dataset; print(import_dataset(os.environ["DATA_DIR"], os.environ["DATABASE_URL"]))'
         mkdir -p /runtime-data/policy_wordings
         install -m 0444 "$$seed_dir/claims.json" /runtime-data/claims.json
         install -m 0444 "$$seed_dir/policies.json" /runtime-data/policies.json
@@ -111,11 +116,11 @@ services:
       retries: 12
       start_period: 5s
 
-  api:
-    image: claimsense-api:${CLAIMSENSE_IMAGE_TAG:-local}
+  backend:
+    image: claimsense-backend:${CLAIMSENSE_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: api/Dockerfile
+      dockerfile: backend/Dockerfile
     environment:
       DATA_DIR: /data
       DATABASE_URL: postgresql://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/claimsense
@@ -124,14 +129,20 @@ services:
       MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN in .env}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_INPUT_USD_PER_1M: ${LLM_INPUT_USD_PER_1M:-}
+      LLM_OUTPUT_USD_PER_1M: ${LLM_OUTPUT_USD_PER_1M:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-hash-embedding-v1}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.openai.com/v1}
       MAX_COST_USD_PER_CLAIM: ${MAX_COST_USD_PER_CLAIM:-0.02}
       MAX_INPUT_CHARS: ${MAX_INPUT_CHARS:-20000}
       CLAIMSENSE_PROFILE: ${CLAIMSENSE_PROFILE:-interactive}
+      AGENT_EXECUTION: ${AGENT_EXECUTION:-queue}
       SIMULATED_REVIEWER_IDS: ${SIMULATED_REVIEWER_IDS:-handler}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       JWT_TTL_SECONDS: ${JWT_TTL_SECONDS:-300}
       SIMULATED_AUTH_ENABLED: ${SIMULATED_AUTH_ENABLED:-false}
-      AUTH_SIGNUP_ENABLED: ${AUTH_SIGNUP_ENABLED:-false}
       AUTH_DEFAULT_ADMIN_ENABLED: ${AUTH_DEFAULT_ADMIN_ENABLED:-false}
       AUTH_BOOTSTRAP_REVIEWER_ID: ${AUTH_BOOTSTRAP_REVIEWER_ID:-handler}
       AUTH_BOOTSTRAP_ROLE: ${AUTH_BOOTSTRAP_ROLE:-reviewer}
@@ -170,6 +181,59 @@ services:
       retries: 12
       start_period: 10s
 
+  agent-worker:
+    image: claimsense-backend:${CLAIMSENSE_IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "backend.app.worker"]
+    environment:
+      DATA_DIR: /data
+      DATABASE_URL: postgresql://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/claimsense
+      MCP_URL: http://claims-mcp:8001/mcp
+      MCP_READ_TOKEN: ${MCP_READ_TOKEN:?set MCP_READ_TOKEN in .env}
+      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN in .env}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_INPUT_USD_PER_1M: ${LLM_INPUT_USD_PER_1M:-}
+      LLM_OUTPUT_USD_PER_1M: ${LLM_OUTPUT_USD_PER_1M:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-hash-embedding-v1}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.openai.com/v1}
+      MAX_COST_USD_PER_CLAIM: ${MAX_COST_USD_PER_CLAIM:-0.02}
+      MAX_INPUT_CHARS: ${MAX_INPUT_CHARS:-20000}
+      CLAIMSENSE_PROFILE: ${CLAIMSENSE_PROFILE:-interactive}
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+      LANGFUSE_BASE_URL: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_INIT_PROJECT_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_INIT_PROJECT_SECRET_KEY:-}
+      LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-local}
+      LANGFUSE_RELEASE: ${CLAIMSENSE_IMAGE_TAG:-local}
+    volumes:
+      - runtime-data:/data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+      claims-mcp:
+        condition: service_healthy
+    networks:
+      - default
+      - langfuse-internal
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os,time,sys; sys.exit(0 if time.time()-os.path.getmtime('/tmp/claimsense-agent-worker-heartbeat')<60 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+
   frontend:
     image: claimsense-frontend:${CLAIMSENSE_IMAGE_TAG:-local}
     build:
@@ -178,7 +242,7 @@ services:
     ports:
       - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PUBLISHED_PORT:-5173}:8080"
     depends_on:
-      api:
+      backend:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
@@ -212,6 +276,7 @@ services:
       claimsense-redis:
         condition: service_healthy
     networks:
+      - default
       - dispatch-internal
     restart: unless-stopped
 
@@ -219,6 +284,8 @@ services:
     image: redis:7
     profiles: ["dispatch"]
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-claimsense-dispatch-local}", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-claimsense-dispatch-local}
     volumes:
       - claimsense-redis-data:/data
     networks:
@@ -326,6 +393,7 @@ services:
     profiles: ["observability"]
     environment:
       <<: *langfuse-common
+      HOSTNAME: "0.0.0.0"
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-langfuse-local-nextauth}
       LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://localhost:${LANGFUSE_MINIO_PUBLISHED_PORT:-9090}
       LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: http://langfuse-minio:9000

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import type { ClaimDetail, ClaimSummary, ReplaySnapshot, StreamEvent, TriageResult } from "./api";
+import type { AppRole, ClaimDetail, ClaimSummary, ReplaySnapshot, StreamEvent, TriageResult, WorkspaceView } from "./api";
 import {
-  ApiError, cancelRun, clearSession, getClaim, getStoredReviewer, getStoredToken,
-  login as apiLogin, listClaims, SESSION_EXPIRED_EVENT, signUp as apiSignUp,
+  ApiError, cancelRun, clearSession, getClaim, getPayoutStatus, getStoredReviewer, getStoredRole,
+  getStoredToken, login as apiLogin, listClaims, SESSION_EXPIRED_EVENT,
   startTriage, streamClaimEvents, submitApproval,
 } from "./api";
+import { AdminConsole, DevConsole, LeaderDashboard } from "./dashboards";
 
 type Phase = "loading" | "idle" | "running" | "cancelling" | "awaiting_approval" | "submitting" | "done" | "error";
 
@@ -32,6 +33,17 @@ const inr = (n: number) => `INR ${n.toLocaleString("en-IN")}`;
 const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 
+function defaultView(role: AppRole | null): WorkspaceView {
+  if (role === "leader") return "roi";
+  if (role === "dev") return "dev";
+  if (role === "admin") return "admin";
+  return "claims";
+}
+
+function roleLabel(role: AppRole): string {
+  return role.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
 function usageLine(r: { tokens?: number | null; cost_usd?: number | null; usage_status?: string }): string {
   if (r.usage_status === "unknown" || (r.tokens == null && r.cost_usd == null)) {
     return "Usage: unavailable";
@@ -55,18 +67,18 @@ export default function App() {
   const [result, setResult] = useState<TriageResult | null>(null);
   const [approval, setApproval] = useState<ApprovalState | null>(null);
   const [deliveryState, setDeliveryState] = useState<string | null>(null);
+  const [payoutReceipt, setPayoutReceipt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [editAmount, setEditAmount] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const [reviewerId, setReviewerId] = useState<string | null>(getStoredReviewer());
+  const [role, setRole] = useState<AppRole>(() => getStoredRole() ?? "reviewer");
+  const [view, setView] = useState<WorkspaceView>(() => defaultView(getStoredRole()));
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
-  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [signupNotice, setSignupNotice] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const runRef = useRef<RunRef>({ claimId: "", threadId: null, runId: null, cursor: "", cancellation: null });
@@ -75,9 +87,11 @@ export default function App() {
   const triageLock = useRef(false);
   const submitLock = useRef(false);
 
+  const claimsVisible = (role === "reviewer" || role === "admin") && view === "claims";
+
   useEffect(() => {
     let active = true;
-    if (!reviewerId || !getStoredToken()) {
+    if (!claimsVisible || !reviewerId || !getStoredToken()) {
       setClaims([]);
       setQueueError(null);
       setQueueLoading(false);
@@ -99,7 +113,35 @@ export default function App() {
         if (active) setQueueLoading(false);
       });
     return () => { active = false; };
-  }, [queueAttempt, reviewerId]);
+  }, [claimsVisible, queueAttempt, reviewerId, role, view]);
+
+  const payoutActionId = result?.status === "recorded" ? result.action_id : null;
+  const payoutClaimId = result?.claim_id;
+  useEffect(() => {
+    setPayoutReceipt(null);
+    if (!payoutActionId || !payoutClaimId || !reviewerId) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const payout = await getPayoutStatus(
+          payoutClaimId, payoutActionId, reviewerId, controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        setDeliveryState(payout.delivery_state);
+        setPayoutReceipt(payout.receipt);
+        if (payout.delivery_state === "SUCCEEDED" || payout.delivery_state === "FAILED") return;
+      } catch (error) {
+        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) return;
+      }
+      if (!controller.signal.aborted) timer = setTimeout(refresh, 2000);
+    };
+    void refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [payoutActionId, payoutClaimId, reviewerId]);
 
   const push = useCallback((kind: string, text: string) =>
     setLog((l) => [...l.slice(-300), { kind, text }]), []);
@@ -123,6 +165,8 @@ export default function App() {
       runRef.current = { claimId: "", threadId: null, runId: null, cursor: "", cancellation: null };
       clearSession();
       setReviewerId(null);
+      setRole("reviewer");
+      setView("claims");
       setClaims([]);
       setQueueError(null);
       setQueueLoading(false);
@@ -471,55 +515,19 @@ export default function App() {
     if (authBusy) return;
     setError(null);
     setAuthNotice(null);
-    setSignupNotice(null);
     setAuthBusy(true);
     try {
       const result = await apiLogin(loginId.trim(), password);
       setReviewerId(result.reviewer_id);
+      setRole(result.role);
+      setView(defaultView(result.role));
       setPassword("");
-      setConfirmPassword("");
       announce("Signed in.");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setAuthBusy(false);
     }
-  };
-
-  const createAccount = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (authBusy) return;
-    setError(null);
-    setSignupNotice(null);
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-
-    setAuthBusy(true);
-    try {
-      const result = await apiSignUp(loginId.trim(), password);
-      setLoginId(result.reviewer_id);
-      setPassword("");
-      setConfirmPassword("");
-      setAuthMode("login");
-      setSignupNotice(
-        "Account created. Sign in with your credentials. Claim access must be assigned separately.",
-      );
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const switchAuthMode = () => {
-    setAuthMode((mode) => mode === "login" ? "signup" : "login");
-    setError(null);
-    setAuthNotice(null);
-    setSignupNotice(null);
-    setPassword("");
-    setConfirmPassword("");
   };
 
   const signOut = () => {
@@ -529,6 +537,8 @@ export default function App() {
     runRef.current = { claimId: "", threadId: null, runId: null, cursor: "", cancellation: null };
     clearSession();
     setReviewerId(null);
+    setRole("reviewer");
+    setView("claims");
     setClaims([]);
     setQueueError(null);
     setQueueLoading(false);
@@ -536,10 +546,7 @@ export default function App() {
     setError(null);
     setLoginId("");
     setPassword("");
-    setConfirmPassword("");
-    setAuthMode("login");
     setAuthNotice(null);
-    setSignupNotice(null);
     setPhase("idle");
     resetRun();
   };
@@ -574,21 +581,18 @@ export default function App() {
 
         <section className="signin-panel" aria-labelledby="signin-title">
           <div className="signin-card">
-            <p className="signin-panel-kicker">Reviewer workspace</p>
-            <h2 id="signin-title">{authMode === "login" ? "Sign in" : "Create account"}</h2>
+            <p className="signin-panel-kicker">Workspace sign in</p>
+            <h2 id="signin-title">Sign in</h2>
             <p className="signin-description">
-              {authMode === "login"
-                ? "Use your reviewer credentials to access your claims queue."
-                : "Create a reviewer account. Claim access is assigned separately."}
+              Use your assigned credentials to open the claims, ROI, dev, or admin workspace.
             </p>
 
             {authNotice && <p className="signin-notice" role="status">{authNotice}</p>}
-            {signupNotice && <p className="signin-notice" role="status">{signupNotice}</p>}
             {error && <p className="signin-error" role="alert">{error}</p>}
 
-            <form className="signin-form" onSubmit={authMode === "login" ? signIn : createAccount}>
+            <form className="signin-form" onSubmit={signIn}>
               <div className="signin-field">
-                <label htmlFor="reviewer-id">Reviewer ID</label>
+                <label htmlFor="reviewer-id">User ID</label>
                 <input
                   id="reviewer-id"
                   name="reviewerId"
@@ -596,9 +600,9 @@ export default function App() {
                   onChange={(e) => setLoginId(e.target.value)}
                   autoComplete="username"
                   autoCapitalize="none"
-                  minLength={authMode === "signup" ? 3 : undefined}
+                  minLength={3}
                   maxLength={128}
-                  pattern={authMode === "signup" ? "[A-Za-z0-9._-]+" : undefined}
+                  pattern="[A-Za-z0-9._-]+"
                   required
                 />
               </div>
@@ -610,45 +614,54 @@ export default function App() {
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                  autoComplete="current-password"
                   minLength={8}
                   required
                 />
               </div>
-              {authMode === "signup" && (
-                <div className="signin-field">
-                  <label htmlFor="reviewer-password-confirm">Confirm password</label>
-                  <input
-                    id="reviewer-password-confirm"
-                    name="confirmPassword"
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    autoComplete="new-password"
-                    minLength={8}
-                    required
-                  />
-                </div>
-              )}
               <button className="signin-submit" type="submit" disabled={authBusy}>
-                {authBusy
-                  ? authMode === "login" ? "Signing you in…" : "Creating account…"
-                  : authMode === "login" ? "Sign in" : "Create account"}
+                {authBusy ? "Signing you in…" : "Sign in"}
               </button>
               <p className="signin-access-note" aria-live="polite">
-                {authBusy
-                  ? authMode === "login" ? "Checking your credentials." : "Creating your account."
-                  : "New accounts have no claim access until it is assigned."}
+                {authBusy ? "Checking your credentials." : "Accounts are created by an administrator."}
               </p>
             </form>
-            <button className="signin-mode-switch" type="button" onClick={switchAuthMode} disabled={authBusy}>
-              {authMode === "login" ? "New here? Create an account" : "Already registered? Sign in"}
-            </button>
           </div>
         </section>
       </main>
     );
   }
+
+  if (role === "leader") {
+    return (
+      <LeaderDashboard
+        reviewerId={reviewerId} role={role} activeView="roi"
+        onNavigate={setView} onSignOut={signOut}
+      />
+    );
+  }
+  if (role === "dev") {
+    return (
+      <DevConsole
+        reviewerId={reviewerId} role={role} activeView="dev"
+        onNavigate={setView} onSignOut={signOut}
+      />
+    );
+  }
+  if (role === "admin" && view !== "claims") {
+    if (view === "roi") {
+      return <LeaderDashboard reviewerId={reviewerId} role={role} activeView="roi" onNavigate={setView} onSignOut={signOut} />;
+    }
+    if (view === "dev") {
+      return <DevConsole reviewerId={reviewerId} role={role} activeView="dev" onNavigate={setView} onSignOut={signOut} />;
+    }
+    return <AdminConsole reviewerId={reviewerId} role={role} activeView="admin" onNavigate={setView} onSignOut={signOut} />;
+  }
+
+  const navViews = role === "admin"
+    ? (["claims", "roi", "dev", "admin"] as const)
+    : (["claims"] as const);
+  const activeView = role === "admin" ? view : "claims";
 
   return (
     <div className="app-shell">
@@ -664,11 +677,26 @@ export default function App() {
         <div className="sidebar-section">
           <p className="sidebar-label">Workspace</p>
           <nav aria-label="Workspace navigation">
-            <a className="nav-item" href="#claims-workspace" aria-current="page">
-              <span className="nav-icon" aria-hidden="true">▦</span>
-              <span>Claims</span>
-              <span className="nav-count">{claims.length}</span>
-            </a>
+            {navViews.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={`nav-item ${activeView === item ? "active" : ""}`}
+                aria-current={activeView === item ? "page" : undefined}
+                onClick={() => {
+                  if (item === "claims") {
+                    setView("claims");
+                    setSelected(null);
+                  } else {
+                    setView(item);
+                  }
+                }}
+              >
+                <span className="nav-icon" aria-hidden="true">{item === "claims" ? "▦" : item === "roi" ? "◔" : item === "dev" ? "⌁" : "⚙"}</span>
+                <span>{item === "claims" ? "Claims" : item === "roi" ? "ROI" : item === "dev" ? "Dev" : "Admin"}</span>
+                {item === "claims" && <span className="nav-count">{claims.length}</span>}
+              </button>
+            ))}
           </nav>
         </div>
         <div className="sidebar-footer">
@@ -676,6 +704,7 @@ export default function App() {
           <div className="reviewer-details">
             <span>Signed in as</span>
             <strong>{reviewerId}</strong>
+            <em>{role}</em>
           </div>
         </div>
       </aside>
@@ -688,7 +717,7 @@ export default function App() {
             <strong>Claims operations</strong>
           </div>
           <div className="topbar-actions">
-            <span className="topbar-context">Handler workspace</span>
+            <span className="topbar-context">{role === "admin" ? "Admin workspace" : "Handler workspace"}</span>
             <button type="button" className="signout-button" onClick={signOut}>Sign out</button>
           </div>
         </header>
@@ -954,9 +983,12 @@ export default function App() {
                 ) : null}
                 <div className="result-footer">
                   <span>
-                    {result.status === "recorded" || deliveryState
-                      ? `Decision recorded · delivery ${String(deliveryState ?? "pending").toLowerCase()}`
-                      : `status ${result.status ?? "Recommendation ready"}`}
+                    {payoutActionId
+                      ? `Decision recorded · simulated payout ${(deliveryState ?? "pending").toLowerCase()}`
+                      : result.status === "recorded" || deliveryState
+                        ? `Decision recorded · delivery ${(deliveryState ?? "pending").toLowerCase()}`
+                        : `status ${result.status ?? "Recommendation ready"}`}
+                    {payoutReceipt && ` · receipt ${payoutReceipt}`}
                   </span>
                   <span>{usageLine(result)}</span>
                 </div>

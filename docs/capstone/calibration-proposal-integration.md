@@ -52,8 +52,8 @@ On the current worktree, `uv lock --check` passed. The non-database suite
 warning. Frontend typecheck, production build, tests and coverage passed (**17
 tests**; 78.39% statements, 68.69% branches, 78.66% functions and 82.01%
 lines). `uv run --locked ruff check` failed with one import-order error in
-`api/app/main.py`; `uv run --locked mypy` failed with three optional-Request
-typing errors in `api/app/routes/triage.py`. PostgreSQL integration and
+`backend/app/main.py`; `uv run --locked mypy` failed with three optional-Request
+typing errors in `backend/app/routes/triage.py`. PostgreSQL integration and
 Compose smoke were intentionally excluded; live Langfuse or Redis recovery
 verification has not been run.
 

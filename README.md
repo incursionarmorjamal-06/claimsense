@@ -72,9 +72,12 @@ Stop all services and remove local data with
 
 ## Safety and approval model
 
-App-owned JWT login is backed by the durable `reviewers` registry.
-The API rechecks the reviewer, enabled state, claim scope, action scope,
-payout limit, claim version and proposal version at approval.
+App-owned JWT login is backed by the durable `reviewers` registry with
+reviewer, leader, dev, and admin roles. Admins create users and assign roles,
+claim scopes, action kinds, and payout limits from the admin console; the
+public sign-in screen is login-only. The API rechecks the reviewer, enabled
+state, claim scope, action scope, payout limit, claim version and proposal
+version at approval.
 `SIMULATED_AUTH_ENABLED=true` is available only for local test fixtures;
 production Compose requires `JWT_SECRET`, `AUTH_BOOTSTRAP_PASSWORD` and
 `SIMULATED_AUTH_ENABLED=false`.
@@ -136,7 +139,7 @@ coverage reports; coverage is reported without a minimum threshold.
 | Path | Purpose |
 | --- | --- |
 | `frontend/src/` | Claims queue, triage stream, result view and approval UI |
-| `api/app/` | Contracts, LangGraph workflow, guards, retrieval and API routes |
+| `backend/app/` | Contracts, LangGraph workflow, guards, retrieval and API routes |
 | `mcp_server/` | FastMCP tools, scopes, outbox and payout dispatcher |
 | `db/` | Versioned PostgreSQL migrations |
 | `scripts/` | Synthetic claim generation and policy import |
@@ -153,6 +156,11 @@ Other useful references:
 - [docs/eval_report.md](docs/eval_report.md) — evaluation protocol
 - [docs/redteam.md](docs/redteam.md) — red-team findings
 - [mcp_server/README.md](mcp_server/README.md) — MCP service and dispatcher
+
+## Acknowledgments
+
+Thank you to Ahmed Jamal, Soundararajan Mani, Praveen Potdar, Tamil Selvam,
+Mahesh, and Swagat.
 
 ## License
 

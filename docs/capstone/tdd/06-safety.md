@@ -4,7 +4,7 @@
 
 ## Scope and design
 
-Own BRD GEN-5.2 and safety guard implementations in `api/app/guards/` plus `docs/redteam.md`. Define field allowlists and checks for screened evidence, model input/output and export payloads, including nested fields and documents. Separate warnings from terminal failures, with sanitized reason codes. Treat free text and model output as data and independently verify typed results, applicable citations and payout agreement. Reject unsafe output or exhausted budgets before review. Provide R1 guard functions and R3/R4 the same conformance fixtures for their own boundary enforcement. R3 owns permissions and action authorization.
+Own BRD GEN-5.2 and safety guard implementations in `backend/app/guards/` plus `docs/redteam.md`. Define field allowlists and checks for screened evidence, model input/output and export payloads, including nested fields and documents. Separate warnings from terminal failures, with sanitized reason codes. Treat free text and model output as data and independently verify typed results, applicable citations and payout agreement. Reject unsafe output or exhausted budgets before review. Provide R1 guard functions and R3/R4 the same conformance fixtures for their own boundary enforcement. R3 owns permissions and action authorization.
 
 ## Acceptance and handoff
 

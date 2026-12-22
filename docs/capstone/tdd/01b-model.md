@@ -4,7 +4,7 @@
 
 Expose `assess(screened_input, ranked_hits, budget) → assessment, usage`. Use an offline deterministic provider without a key and an optional OpenAI-compatible gpt-4o-mini provider. Keep the prompt ID, template revision, model, price table revision and corpus revision with each run. Delimit untrusted text, allow only supplied clause references and validate structured output against a strict schema for exclusion evidence and rationale. R1 retains decision and settlement authority.
 
-Keep system and user prompt wording in Jinja templates under `api/app/agent/prompts/`; render claim and evidence values as data, never as template source.
+Keep system and user prompt wording in Jinja templates under `backend/app/agent/prompts/`; render claim and evidence values as data, never as template source.
 
 Bound context, completion tokens, request duration and run cost before calling. Reserve worst-case spend using configured prices. Permit at most one live call per normal assessment and disable implicit retries. Persist the attempt marker through 03 before sending. After an ambiguous response stop with unknown usage and prevent automatic resubmission. Use asynchronous I/O and propagate cancellation. Approval resume consumes the saved proposal.
 

@@ -37,7 +37,9 @@ single-container image. Langfuse recommends at least 4 CPU cores and 16 GiB
 RAM. Keep its credentials in `.env`, use loopback-only published ports, and do
 not expose the MinIO console to untrusted networks.
 
-The API is available on port 8000 and the frontend on port 5173, bound to loopback by default. Change the `*_BIND_ADDRESS` and `*_PUBLISHED_PORT` settings only when deploying behind an appropriately protected reverse proxy. PostgreSQL and MCP are private to the Compose network. API, MCP, bootstrap and frontend runtime containers run without root privileges. The frontend and API wait for health checks; API and MCP wait for the bootstrap job to complete successfully.
+The API is available on port 8000 and the frontend on port 5173, bound to loopback by default. Change the `*_BIND_ADDRESS` and `*_PUBLISHED_PORT` settings only when deploying behind an appropriately protected reverse proxy. PostgreSQL and MCP are private to the Compose network. API, MCP, bootstrap, agent-worker and frontend runtime containers run without root privileges. The frontend and API wait for health checks; API, agent-worker and MCP wait for the bootstrap job to complete successfully.
+
+Triage runs execute on the `agent-worker` service by default (`AGENT_EXECUTION=queue`). The API enqueues `triage_jobs` rows; workers claim them with `FOR UPDATE SKIP LOCKED` and fenced leases, renew the lease between node updates, and publish SSE-visible events to `triage_events`. Scale with `docker compose up -d --scale agent-worker=N`. To run the graph inside the API process instead (local development, debugging), set `AGENT_EXECUTION=inline` and do not start `agent-worker`.
 
 Bootstrap applies the versioned database migrations, generates the configured seed, imports the policy manifest and dataset, then publishes only `claims.json`, `policies.json`, `claim_history.json` and policy wordings into a read-only runtime volume. The generated `customers.json` and `ground_truth.jsonl` remain in the bootstrap container's temporary directory and are removed on exit; they are not copied into images or mounted into runtime services. The default Compose path needs no live model key.
 
@@ -104,3 +106,48 @@ Run Python quality checks and backend coverage with `uv run --locked ruff check`
 The React project uses npm with `npm ci`, `npm run typecheck`, `npm run build`,
 and `npm run test:coverage`. CI publishes the Python XML and frontend LCOV
 coverage reports.
+
+## Single-VM production profile
+
+Use [compose.production.yml](../compose.production.yml) for the release.
+It runs the API, frontend, MCP server, the LangGraph agent-worker, the Redis
+Streams worker, and the payout simulator. The release uses existing PostgreSQL, Langfuse, and host HTTPS
+ingress. The frontend binds to loopback for the ingress proxy. Keep MCP,
+Redis, and the API service on private container networks and preserve the
+request timeout and streaming behavior at the HTTPS proxy.
+
+Provide these settings through the VM secret store or a protected Compose
+environment file.
+
+| Settings | Purpose |
+| --- | --- |
+| `CLAIMSENSE_IMAGE_TAG`, `REDIS_IMAGE` | Reviewed Git commit and approved Redis image reference |
+| `API_DATABASE_URL`, `EVIDENCE_DATABASE_URL`, `DECISION_DATABASE_URL`, `POSTGRES_CA_FILE` | Separate runtime logins for the same PostgreSQL database and the trusted CA file. Include `sslmode=verify-full` in each URL. |
+| `MIGRATION_DATABASE_URL` and optional `*_DB_USER` / `*_DB_PASSWORD` | Schema and runtime login provisioning for the maintenance job |
+| `POLICY_DATA_DIR`, `MCP_READ_CLAIM_IDS` | Read-only policy wording directory with `policy_wordings/`, plus the claim allowlist |
+| `JWT_SECRET`, all five `MCP_*_TOKEN` values, `REDIS_PASSWORD` | Distinct authentication secrets. Use a URL-safe Redis password. |
+| `OPENAI_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL` | Live assessment and policy embeddings, configured separately |
+| `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Existing observability project |
+
+Provision the approved claim records, policy wording index, and scoped
+reviewers before starting the application. Use the same embedding model for
+the index import and runtime. Provision reviewers with the application's
+existing `ensure_bootstrap_reviewer` job in a dedicated operator session and
+scope each account to the required claims. The long-lived API validates the
+migration checksums and opens only its scoped checkpoint schema. It receives
+no migration DSN or reviewer bootstrap password. The MCP service reads
+production claim evidence through the PostgreSQL evidence login.
+
+Run schema migrations separately and record the release and backup reference.
+
+```sh
+docker compose -f compose.production.yml --env-file /path/to/release.env config --quiet
+docker compose -f compose.production.yml --env-file /path/to/release.env run --build --rm migrate
+docker compose -f compose.production.yml --env-file /path/to/release.env up --build -d --wait
+```
+
+Before switching ingress to the release, run one approved test claim through
+live assessment, reviewer approval, and the simulated payout. Confirm the
+receipt, the Langfuse observation, and the PostgreSQL and Redis backup policy
+for this VM. Keep a previous compatible image and follow the rollback steps
+above if a readiness or recovery check fails.

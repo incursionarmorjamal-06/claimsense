@@ -4,7 +4,7 @@
 
 ## Scope and design
 
-Implement BRD in-scope outcome 4 and architecture principle 6 in `api/app/retrieval/`. Design the clause schema for R3's migration and own the policy import script and retrieval queries. The input is a published corpus plus a scope resolved from the claim's policy. Return both all applicable citation candidates and the ranked subset used for evidence. Each result carries stable clause ID, version and content hash.
+Implement BRD in-scope outcome 4 and architecture principle 6 in `backend/app/retrieval/`. Design the clause schema for R3's migration and own the policy import script and retrieval queries. The input is a published corpus plus a scope resolved from the claim's policy. Return both all applicable citation candidates and the ranked subset used for evidence. Each result carries stable clause ID, version and content hash.
 
 Filter by published status, product or applicable GENERAL scope, version and effective date before scoring. Version the import and rebuild embeddings when the source content or embedding model changes. Importing the same corpus repeatedly should preserve identity. Agree a key-free test strategy with R7 using deterministic embeddings or an explicitly selected lexical fallback within the same scope. On unknown scope or missing applicable clauses, return a typed failure to R1. Restrict imports to policy wording sources and exclude claimant data and evaluation labels.
 

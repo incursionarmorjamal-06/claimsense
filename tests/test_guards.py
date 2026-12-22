@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from api.app.guards.guardrails import (
+from backend.app.guards.guardrails import (
     screen_claimant_text,
     screen_evidence,
     validate_output,

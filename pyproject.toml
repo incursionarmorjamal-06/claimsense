@@ -1,5 +1,5 @@
 [tool.uv.workspace]
-members = ["api", "mcp_server"]
+members = ["backend", "mcp_server"]
 
 [tool.uv]
 default-groups = ["dev"]
@@ -25,13 +25,13 @@ select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["api/app", "mcp_server"]
+files = ["backend/app", "mcp_server"]
 check_untyped_defs = true
 warn_unused_configs = true
 
 [tool.coverage.run]
 branch = true
-source = ["api.app", "mcp_server"]
+source = ["backend.app", "mcp_server"]
 
 [tool.coverage.report]
 show_missing = true

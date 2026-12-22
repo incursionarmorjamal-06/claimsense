@@ -9,9 +9,9 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from starlette.requests import Request
 
-from api.app import auth
-from api.app.auth import AuthReviewer, hash_password, make_token, verify_password
-from api.app.routes import triage
+from backend.app import auth
+from backend.app.auth import AuthReviewer, hash_password, make_token, verify_password
+from backend.app.routes import triage
 
 
 def reviewer() -> AuthReviewer:
@@ -61,7 +61,7 @@ def test_short_jwt_secret_is_rejected(monkeypatch):
 
 
 def test_simulated_auth_is_disabled_by_default(monkeypatch):
-    from api.app.auth import get_current_reviewer
+    from backend.app.auth import get_current_reviewer
 
     monkeypatch.delenv("JWT_SECRET", raising=False)
     monkeypatch.delenv("SIMULATED_AUTH_ENABLED", raising=False)
@@ -139,76 +139,52 @@ class FakeAuthConnection:
         return self
 
 
-def auth_client(app: FastAPI, path: str, payload: dict):
-    async def request():
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            return await client.post(path, json=payload)
-
-    return asyncio.run(request())
-
-
-def test_signup_stores_only_password_hash_and_grants_no_claim_access(monkeypatch):
-    monkeypatch.setenv("JWT_SECRET", "x" * 48)
-    monkeypatch.setenv("AUTH_SIGNUP_ENABLED", "true")
-    connection = FakeAuthConnection()
-
-    async def journal():
-        return connection
-
-    monkeypatch.setattr(auth, "_journal", journal)
-    app = FastAPI()
-    app.include_router(auth.router)
-    response = auth_client(app, "/auth/signup", {
-        "reviewer_id": "new.reviewer",
-        "password": "correct-password",
-    })
-
-    assert response.status_code == 201
-    assert response.json() == {"reviewer_id": "new.reviewer"}
-    assert connection.params[0] == "new.reviewer"
-    assert verify_password("correct-password", connection.params[1])
-    assert connection.params[1] != "correct-password"
-    assert "'reviewer'" in connection.query
-    assert connection.query.count("ARRAY[]::text[]") == 2
+def test_role_helpers_scope_workspaces():
+    assert auth.can_access_claims("reviewer")
+    assert auth.can_access_claims("admin")
+    assert not auth.can_access_claims("leader")
+    assert not auth.can_access_claims("dev")
+    assert auth.can_view_roi("leader")
+    assert auth.can_view_roi("admin")
+    assert not auth.can_view_roi("reviewer")
+    assert not auth.can_view_roi("dev")
+    assert auth.can_debug_runs("dev")
+    assert auth.can_debug_runs("admin")
+    assert not auth.can_debug_runs("reviewer")
+    assert not auth.can_debug_runs("leader")
 
 
-def test_signup_is_disabled_unless_explicitly_enabled(monkeypatch):
-    monkeypatch.setenv("JWT_SECRET", "x" * 48)
-    monkeypatch.delenv("AUTH_SIGNUP_ENABLED", raising=False)
+def test_admin_routes_require_admin_role(monkeypatch):
+    from backend.app.routes import admin, dashboards
 
-    async def fail_if_called():
-        raise AssertionError("disabled sign-up must not access the database")
+    leader = AuthReviewer(
+        "leader-1", "Aster", "leader", True, frozenset(), frozenset(), 0
+    )
+    admin_user = AuthReviewer(
+        "admin-1", "Aster", "admin", True, frozenset(), frozenset(), 0
+    )
 
-    monkeypatch.setattr(auth, "_journal", fail_if_called)
-    app = FastAPI()
-    app.include_router(auth.router)
-    response = auth_client(app, "/auth/signup", {
-        "reviewer_id": "new.reviewer",
-        "password": "correct-password",
-    })
+    async def leader_current(_request):
+        return leader
 
-    assert response.status_code == 403
+    monkeypatch.setattr(admin, "get_current_reviewer", leader_current)
+    monkeypatch.setattr(dashboards, "get_current_reviewer", leader_current)
+    with pytest.raises(HTTPException) as admin_exc:
+        asyncio.run(admin.require_admin(None))
+    assert admin_exc.value.status_code == 403
+    assert asyncio.run(dashboards.require_roi(None)).reviewer_id == "leader-1"
+    with pytest.raises(HTTPException) as debug_exc:
+        asyncio.run(dashboards.require_debug(None))
+    assert debug_exc.value.status_code == 403
 
+    async def admin_current(_request):
+        return admin_user
 
-def test_signup_rejects_duplicate_reviewer_ids(monkeypatch):
-    monkeypatch.setenv("JWT_SECRET", "x" * 48)
-    monkeypatch.setenv("AUTH_SIGNUP_ENABLED", "true")
-    connection = FakeAuthConnection(rowcount=0)
-
-    async def journal():
-        return connection
-
-    monkeypatch.setattr(auth, "_journal", journal)
-    app = FastAPI()
-    app.include_router(auth.router)
-    response = auth_client(app, "/auth/signup", {
-        "reviewer_id": "existing.reviewer",
-        "password": "correct-password",
-    })
-
-    assert response.status_code == 409
+    monkeypatch.setattr(admin, "get_current_reviewer", admin_current)
+    monkeypatch.setattr(dashboards, "get_current_reviewer", admin_current)
+    assert asyncio.run(admin.require_admin(None)).reviewer_id == "admin-1"
+    assert asyncio.run(dashboards.require_roi(None)).reviewer_id == "admin-1"
+    assert asyncio.run(dashboards.require_debug(None)).reviewer_id == "admin-1"
 
 
 def test_bootstrap_admin_requires_explicit_local_enablement(monkeypatch):

@@ -1,0 +1,198 @@
+# Run from a reviewed release checkout. PostgreSQL and TLS ingress are VM prerequisites.
+x-production-db-ca: &db-ca
+  type: bind
+  source: ${POSTGRES_CA_FILE:?set POSTGRES_CA_FILE}
+  target: /run/claimsense/postgres-ca.pem
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-policy-data: &policy-data
+  type: bind
+  source: ${POLICY_DATA_DIR:?set POLICY_DATA_DIR}
+  target: /data
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  migrate:
+    profiles: [maintenance]
+    image: claimsense-backend:${CLAIMSENSE_IMAGE_TAG:?set the release commit tag}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "db.migrate"]
+    environment:
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
+      API_DB_USER: ${API_DB_USER:-}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:-}
+      EVIDENCE_DB_USER: ${EVIDENCE_DB_USER:-}
+      EVIDENCE_DB_PASSWORD: ${EVIDENCE_DB_PASSWORD:-}
+      DECISION_DB_USER: ${DECISION_DB_USER:-}
+      DECISION_DB_PASSWORD: ${DECISION_DB_PASSWORD:-}
+      PGSSLROOTCERT: /run/claimsense/postgres-ca.pem
+    volumes: [*db-ca]
+    restart: "no"
+
+  backend:
+    image: claimsense-backend:${CLAIMSENSE_IMAGE_TAG:?set the release commit tag}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      CLAIMSENSE_ENV: production
+      AGENT_EXECUTION: "queue"
+      DATABASE_URL: ${API_DATABASE_URL:?set API_DATABASE_URL}
+      PGSSLROOTCERT: /run/claimsense/postgres-ca.pem
+      DATA_DIR: /data
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      MCP_URL: http://claims-mcp:8001/mcp
+      MCP_READ_TOKEN: ${MCP_READ_TOKEN:?set MCP_READ_TOKEN}
+      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY}
+      LLM_PROVIDER: openai-compatible
+      LLM_MODEL: ${LLM_MODEL:?set LLM_MODEL}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_INPUT_USD_PER_1M: ${LLM_INPUT_USD_PER_1M:-}
+      LLM_OUTPUT_USD_PER_1M: ${LLM_OUTPUT_USD_PER_1M:-}
+      MAX_COST_USD_PER_CLAIM: ${MAX_COST_USD_PER_CLAIM:-0.02}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:?set EMBEDDING_MODEL}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.openai.com/v1}
+      LANGFUSE_ENABLED: "true"
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:?set LANGFUSE_BASE_URL}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY}
+      LANGFUSE_TRACING_ENVIRONMENT: production
+      LANGFUSE_RELEASE: ${CLAIMSENSE_IMAGE_TAG:?set the release commit tag}
+    volumes: [*db-ca, *policy-data]
+    depends_on:
+      claims-mcp:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+    stop_grace_period: 45s
+
+  agent-worker:
+    image: claimsense-backend:${CLAIMSENSE_IMAGE_TAG:?set the release commit tag}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "backend.app.worker"]
+    environment:
+      CLAIMSENSE_ENV: production
+      DATABASE_URL: ${API_DATABASE_URL:?set API_DATABASE_URL}
+      PGSSLROOTCERT: /run/claimsense/postgres-ca.pem
+      DATA_DIR: /data
+      MCP_URL: http://claims-mcp:8001/mcp
+      MCP_READ_TOKEN: ${MCP_READ_TOKEN:?set MCP_READ_TOKEN}
+      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY}
+      LLM_PROVIDER: openai-compatible
+      LLM_MODEL: ${LLM_MODEL:?set LLM_MODEL}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_INPUT_USD_PER_1M: ${LLM_INPUT_USD_PER_1M:-}
+      LLM_OUTPUT_USD_PER_1M: ${LLM_OUTPUT_USD_PER_1M:-}
+      MAX_COST_USD_PER_CLAIM: ${MAX_COST_USD_PER_CLAIM:-0.02}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:?set EMBEDDING_MODEL}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.openai.com/v1}
+      LANGFUSE_ENABLED: "true"
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:?set LANGFUSE_BASE_URL}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY}
+      LANGFUSE_TRACING_ENVIRONMENT: production
+      LANGFUSE_RELEASE: ${CLAIMSENSE_IMAGE_TAG:?set the release commit tag}
+    volumes: [*db-ca, *policy-data]
+    depends_on:
+      claims-mcp:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(0 if time.time()-os.path.getmtime('/tmp/claimsense-agent-worker-heartbeat')<60 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    restart: unless-stopped
+
+  claims-mcp:
+    image: claimsense-mcp:${CLAIMSENSE_IMAGE_TAG:?set the release commit tag}
+    build:
+      context: .
+      dockerfile: mcp_server/Dockerfile
+    environment:
+      CLAIMSENSE_ENV: production
+      DATABASE_URL: ${DECISION_DATABASE_URL:?set DECISION_DATABASE_URL}
+      EVIDENCE_DATABASE_URL: ${EVIDENCE_DATABASE_URL:?set EVIDENCE_DATABASE_URL}
+      PGSSLROOTCERT: /run/claimsense/postgres-ca.pem
+      DATA_DIR: /data
+      MCP_READ_CLAIM_IDS: ${MCP_READ_CLAIM_IDS:?set the assigned claim scope}
+      MCP_READ_TOKEN: ${MCP_READ_TOKEN:?set MCP_READ_TOKEN}
+      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN}
+      MCP_DOCUMENT_TOKEN: ${MCP_DOCUMENT_TOKEN:?set MCP_DOCUMENT_TOKEN}
+      MCP_SIU_TOKEN: ${MCP_SIU_TOKEN:?set MCP_SIU_TOKEN}
+      MCP_PAYOUT_TOKEN: ${MCP_PAYOUT_TOKEN:?set MCP_PAYOUT_TOKEN}
+      MCP_PAYOUT_SIMULATOR_DB: /simulator/payouts.sqlite
+    volumes: [*db-ca, *policy-data, "simulator:/simulator"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  dispatcher:
+    image: claimsense-mcp:${CLAIMSENSE_IMAGE_TAG:?set the release commit tag}
+    command: ["python", "-m", "mcp_server.worker"]
+    environment:
+      CLAIMSENSE_ENV: production
+      DATABASE_URL: ${DECISION_DATABASE_URL:?set DECISION_DATABASE_URL}
+      PGSSLROOTCERT: /run/claimsense/postgres-ca.pem
+      MCP_URL: http://claims-mcp:8001/mcp
+      MCP_PAYOUT_TOKEN: ${MCP_PAYOUT_TOKEN:?set MCP_PAYOUT_TOKEN}
+      MCP_PAYOUT_SIMULATOR_DB: /simulator/payouts.sqlite
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set a URL-safe REDIS_PASSWORD}@redis:6379/0
+    volumes: [*db-ca, "simulator:/simulator"]
+    depends_on:
+      claims-mcp:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [default, queue]
+    restart: unless-stopped
+
+  redis:
+    image: ${REDIS_IMAGE:?set the approved Redis image reference}
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    volumes: ["redis-data:/data"]
+    networks: [queue]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  frontend:
+    image: claimsense-frontend:${CLAIMSENSE_IMAGE_TAG:?set the release commit tag}
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports: ["127.0.0.1:${FRONTEND_PUBLISHED_PORT:-5173}:8080"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  simulator:
+  redis-data:
+
+networks:
+  queue:
+    internal: true

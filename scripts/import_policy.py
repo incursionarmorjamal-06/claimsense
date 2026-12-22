@@ -10,7 +10,7 @@ wording file to publication status, effective interval and immutable revision
 (derived from source checksums — ``--emit-manifest`` writes a default all-
 published manifest; edit it to model drafts, retirements or effective windows).
 
-Applies ``api/app/retrieval/schema.sql`` and upserts revisions and clause rows.
+Applies ``backend/app/retrieval/schema.sql`` and upserts revisions and clause rows.
 Unique key ``(product, revision, clause_id)`` keeps clause identity stable, so
 re-importing the same corpus preserves it; a changed wording produces a new
 revision and rebuilds embeddings under the recorded embedding model.
@@ -30,9 +30,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from api.app.retrieval.clauses import clause_text, iter_clause_parts
-from api.app.retrieval.embed import EMBEDDING_DIMS, EMBEDDING_MODEL, embed_text
-from api.app.retrieval.manifest import (
+from backend.app.retrieval.clauses import clause_text, iter_clause_parts
+from backend.app.retrieval.embed import EMBEDDING_DIMS, configured_model, embed_batch
+from backend.app.retrieval.manifest import (
     GENERAL,
     ManifestError,
     load_manifest,
@@ -41,7 +41,7 @@ from api.app.retrieval.manifest import (
     write_default_manifest,
 )
 
-SCHEMA_SQL = ROOT / "api" / "app" / "retrieval" / "schema.sql"
+SCHEMA_SQL = ROOT / "backend" / "app" / "retrieval" / "schema.sql"
 
 
 def _vector_literal(vec: list[float]) -> str:
@@ -56,6 +56,7 @@ def import_corpus(wordings_dir: Path, manifest_path: Path, dsn: str) -> dict:
     general_bytes = digests[GENERAL]
     gen_rev = hashlib.sha256(general_bytes).hexdigest()
 
+    model = configured_model()
     stats = {"revisions": 0, "clauses": 0, "general_clauses": 0}
     with psycopg.connect(dsn) as conn:
         conn.execute(SCHEMA_SQL.read_text(encoding="utf-8"))
@@ -83,8 +84,17 @@ def import_corpus(wordings_dir: Path, manifest_path: Path, dsn: str) -> dict:
 
             target_product = entry.product
             target_rev = entry.revision
-            for clause_id, title, body, ordinal in iter_clause_parts(text):
-                ctext = clause_text(title, body)
+            parts = list(iter_clause_parts(text))
+            texts = [clause_text(title, body) for _, title, body, _ in parts]
+            existing = dict(conn.execute(
+                """SELECT content_hash, embedding::text FROM policy_clauses
+                   WHERE product=%s AND revision=%s AND embedding_model=%s AND embedding_dims=%s""",
+                (target_product, target_rev, model, EMBEDDING_DIMS),
+            ).fetchall())
+            hashes = [hashlib.sha256(item.encode("utf-8")).hexdigest() for item in texts]
+            missing = {digest: item for digest, item in zip(hashes, texts) if digest not in existing}
+            existing.update(zip(missing, map(_vector_literal, embed_batch(list(missing.values()), model))))
+            for (clause_id, title, _, ordinal), ctext, digest in zip(parts, texts, hashes):
                 conn.execute(
                     """INSERT INTO policy_clauses
                            (product, revision, clause_id, ordinal, title, text,
@@ -99,9 +109,7 @@ def import_corpus(wordings_dir: Path, manifest_path: Path, dsn: str) -> dict:
                            embedding_dims = EXCLUDED.embedding_dims,
                            embedding = EXCLUDED.embedding""",
                     (target_product, target_rev, clause_id, ordinal, title, ctext,
-                     hashlib.sha256(ctext.encode("utf-8")).hexdigest(),
-                     EMBEDDING_MODEL, EMBEDDING_DIMS,
-                     _vector_literal(embed_text(ctext))))
+                     digest, model, EMBEDDING_DIMS, existing[digest]))
                 stats["clauses"] += 1
                 if entry.product == GENERAL:
                     stats["general_clauses"] += 1
@@ -136,7 +144,7 @@ def main() -> int:
         print(f"manifest error: {exc}", file=sys.stderr)
         return 2
     print(json.dumps({"wordings": str(wordings_dir), "manifest": str(manifest_path),
-                      "embedding_model": EMBEDDING_MODEL, **stats}))
+                      "embedding_model": configured_model(), **stats}))
     return 0
 
 

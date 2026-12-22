@@ -16,8 +16,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-from api.app.observability import emit_evaluation_scores, flush_traces
-from api.app.retrieval.clauses import load_clauses
+from backend.app.observability import emit_evaluation_scores, flush_traces
+from backend.app.retrieval.clauses import load_clauses
 
 GOLDEN = Path(__file__).parent / "golden_set.jsonl"
 DECISIONS = {"COVERED", "NOT_COVERED", "NEEDS_INFO", "REFER_SIU"}

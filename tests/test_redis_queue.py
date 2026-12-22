@@ -164,6 +164,16 @@ def test_worker_acks_duplicate_after_postgres_confirms_same_epoch_commit():
     assert client.calls == []
 
 
+def test_delivery_result_uses_wire_payload_before_fastmcp_converted_object():
+    result = SimpleNamespace(
+        is_error=False,
+        data=object(),
+        structured_content={"action_id": "action-1", "delivery_state": "SUCCEEDED"},
+    )
+    assert _delivery_result(result, "action-1") == "SUCCEEDED"
+    assert _delivery_result(result, "wrong-action") is None
+
+
 def test_worker_does_not_ack_mcp_success_until_postgres_commits():
     outbox = StatusOutbox()
     queue = FakeQueue()

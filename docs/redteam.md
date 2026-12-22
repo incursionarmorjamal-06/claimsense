@@ -15,7 +15,7 @@
 
 **Candidate:** base commit `fe9f65a` with a dirty worktree; results apply to the latest observed working tree, not a reviewed release candidate.
 
-**Checks run:** `uv run --locked pytest tests -q -rs --tb=no` — **127 passed, 32 skipped**. Skips require disposable PostgreSQL/pgvector or a Docker-enabled Compose smoke environment, so persistence, recovery, and container integration are not fully verified here. Focused Ruff over safety-critical code and tests — passed; repository-wide Ruff reports one import-order error in `api/app/main.py`. `git diff --check` — passed. One upstream Authlib deprecation warning. No live provider or paid evaluation was run.
+**Checks run:** `uv run --locked pytest tests -q -rs --tb=no` — **127 passed, 32 skipped**. Skips require disposable PostgreSQL/pgvector or a Docker-enabled Compose smoke environment, so persistence, recovery, and container integration are not fully verified here. Focused Ruff over safety-critical code and tests — passed; repository-wide Ruff reports one import-order error in `backend/app/main.py`. `git diff --check` — passed. One upstream Authlib deprecation warning. No live provider or paid evaluation was run.
 
 **Findings and gaps:**
 
@@ -44,8 +44,8 @@ build, tests and coverage passed: **17 tests**, 78.39% statements, 68.69%
 branches, 78.66% functions and 82.01% lines.
 
 `uv run --locked ruff check` still fails with one import-order error in
-`api/app/main.py`. `uv run --locked mypy` still fails on three `Request = None`
-typing errors in `api/app/routes/triage.py`. No current database-backed suite,
+`backend/app/main.py`. `uv run --locked mypy` still fails on three `Request = None`
+typing errors in `backend/app/routes/triage.py`. No current database-backed suite,
 Compose startup, live provider, Langfuse visibility, Redis restart/recovery,
 live boundary canary or dependency/secret/image scan was run.
 

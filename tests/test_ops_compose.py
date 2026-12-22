@@ -22,7 +22,7 @@ def _available_port() -> int:
         return sock.getsockname()[1]
 
 
-def _compose(project: str, env_file: Path, *args: str, check: bool = True):
+def _compose(project: str, env_file: Path, *args: str, check: bool = True, env: dict | None = None):
     return subprocess.run(
         ["docker", "compose", "--project-name", project, "--env-file", str(env_file), *args],
         cwd=ROOT,
@@ -30,6 +30,7 @@ def _compose(project: str, env_file: Path, *args: str, check: bool = True):
         capture_output=True,
         text=True,
         timeout=900,
+        env=env,
     )
 
 
@@ -200,7 +201,7 @@ def test_key_free_compose_startup_and_safe_replay():
         try:
             _compose(project, env_file, "config", "--quiet")
             _compose(project, env_file, "--profile", "observability", "config", "--quiet")
-            _compose(project, env_file, "up", "--build", "-d")
+            _compose(project, env_file, "--profile", "dispatch", "up", "--build", "-d")
             api_url = f"http://127.0.0.1:{api_port}"
             frontend_url = f"http://127.0.0.1:{frontend_port}"
             _wait_for(f"{api_url}/health", expect_json=True)
@@ -224,10 +225,10 @@ def test_key_free_compose_startup_and_safe_replay():
             _, metrics = _request(f"{api_url}/metrics")
             assert "claimsense_uptime_seconds" in metrics
 
-            for service in ("api", "claims-mcp", "frontend"):
+            for service in ("backend", "claims-mcp", "frontend"):
                 uid = _compose(project, env_file, "exec", "-T", service, "id", "-u").stdout.strip()
                 assert uid != "0", f"{service} must run as non-root"
-            for service in ("api", "claims-mcp"):
+            for service in ("backend", "claims-mcp"):
                 _compose(
                     project,
                     env_file,
@@ -261,7 +262,7 @@ def test_key_free_compose_startup_and_safe_replay():
             assert isinstance(approval["proposal_version"], int) and approval["proposal_version"] > 0
             thread_id = approval["thread_id"]
 
-            _compose(project, env_file, "restart", "api")
+            _compose(project, env_file, "restart", "backend")
             _wait_for(f"{api_url}/health", expect_json=True)
             _, replay = _request(
                 f"{api_url}/claims/{claim_id}/events/{thread_id}",
@@ -352,6 +353,72 @@ def test_key_free_compose_startup_and_safe_replay():
             ).stdout.strip()
             assert after == before
 
+            payout_key = f"compose-payout-{uuid.uuid4().hex}"
+            _, payout_triage = _request(
+                f"{api_url}/claims/{claim_id}/triage", method="POST",
+                headers={**auth_headers, "Idempotency-Key": payout_key}, body=b"",
+            )
+            payout_proposal = next(data for event, data, _ in _frames(payout_triage)
+                                   if event == "approval_required")
+            _, outcome_stream = _request(
+                f"{api_url}/approvals/{payout_proposal['thread_id']}", method="POST",
+                headers={**auth_headers, "Idempotency-Key": payout_key,
+                         "Content-Type": "application/json"},
+                body=json.dumps({
+                    "reviewer_id": "handler", "choice": "approve",
+                    "expected_claim_version": payout_proposal["claim_version"],
+                    "expected_proposal_version": payout_proposal["proposal_version"],
+                }).encode(),
+            )
+            done = [data for event, data, _ in _frames(outcome_stream) if event == "done"]
+            assert done and done[-1]["status"] == "recorded", outcome_stream
+            action_id = done[-1]["action_id"]
+            assert action_id
+            for _ in range(30):
+                _, delivery = _request(
+                    f"{frontend_url}/api/claims/{claim_id}/payouts/{action_id}", headers=auth_headers,
+                )
+                receipt = json.loads(delivery)
+                if receipt["delivery_state"] == "SUCCEEDED":
+                    break
+                time.sleep(1)
+            assert receipt["delivery_state"] == "SUCCEEDED", receipt
+            assert receipt["receipt"]
+            stream_size = _compose(
+                project, env_file, "exec", "-T", "claimsense-redis",
+                "redis-cli", "XLEN", "claimsense:payouts",
+            ).stdout.strip()
+            assert stream_size == "1"
+            _compose(project, env_file, "restart", "claimsense-redis")
+            for _ in range(20):
+                persisted = _compose(
+                    project, env_file, "exec", "-T", "claimsense-redis",
+                    "redis-cli", "XLEN", "claimsense:payouts", check=False,
+                )
+                if persisted.stdout.strip() == "1":
+                    break
+                time.sleep(1)
+            assert persisted.stdout.strip() == "1", persisted.stderr
+            duplicate = _compose(
+                project, env_file, "exec", "-T", "claimsense-redis", "redis-cli", "XADD",
+                "claimsense:payouts", "*", "action_id", action_id, "lease_epoch", "1",
+            ).stdout.strip()
+            for _ in range(20):
+                group = json.loads(_compose(
+                    project, env_file, "exec", "-T", "claimsense-redis",
+                    "redis-cli", "--json", "XINFO", "GROUPS", "claimsense:payouts",
+                ).stdout)[0]
+                if group["last-delivered-id"] == duplicate and group["pending"] == 0:
+                    break
+                time.sleep(1)
+            assert group["last-delivered-id"] == duplicate and group["pending"] == 0
+            payout_count = _compose(
+                project, env_file, "exec", "-T", "claims-mcp", "python", "-c",
+                "import sqlite3; db = sqlite3.connect('/simulator/payouts.sqlite'); "
+                "print(db.execute('SELECT COUNT(*) FROM simulated_payouts').fetchone()[0])",
+            ).stdout.strip()
+            assert payout_count == "1"
+
             failure_project = f"{project}-migration-failure"
             failure_api_port = _available_port()
             failure_frontend_port = _available_port()
@@ -390,7 +457,7 @@ def test_key_free_compose_startup_and_safe_replay():
                     check=False,
                 )
                 assert failed_start.returncode != 0, "invalid migration credentials must fail bootstrap"
-                for service in ("api", "claims-mcp"):
+                for service in ("backend", "claims-mcp"):
                     containers = _compose(
                         failure_project,
                         failure_env,
@@ -417,7 +484,39 @@ def test_key_free_compose_startup_and_safe_replay():
                     check=False,
                 )
         except Exception as exc:
-            logs = _compose(project, env_file, "logs", "--no-color", check=False)
+            logs = _compose(project, env_file, "--profile", "dispatch", "logs", "--no-color", check=False)
             raise AssertionError(f"{exc}\nCompose logs:\n{logs.stdout}\n{logs.stderr}") from exc
         finally:
-            _compose(project, env_file, "down", "--volumes", "--remove-orphans", check=False)
+            _compose(project, env_file, "--profile", "dispatch", "down", "--volumes", "--remove-orphans", check=False)
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="Docker Compose is required")
+def test_production_compose_uses_separate_runtime_logins_without_seed(tmp_path):
+    names = (
+        "CLAIMSENSE_IMAGE_TAG", "API_DATABASE_URL", "DECISION_DATABASE_URL",
+        "EVIDENCE_DATABASE_URL", "POSTGRES_CA_FILE", "POLICY_DATA_DIR", "JWT_SECRET",
+        "MCP_READ_CLAIM_IDS", "MCP_READ_TOKEN", "MCP_DECIDE_TOKEN", "MCP_DOCUMENT_TOKEN",
+        "MCP_SIU_TOKEN", "MCP_PAYOUT_TOKEN", "OPENAI_API_KEY", "LLM_MODEL",
+        "EMBEDDING_MODEL", "LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY",
+        "LANGFUSE_SECRET_KEY", "REDIS_IMAGE", "REDIS_PASSWORD",
+    )
+    env_file = tmp_path / "production.env"
+    env_file.write_text("".join(f"{name}=test-{name.lower()}\n" for name in names))
+    clean_env = {key: value for key, value in os.environ.items() if key not in names}
+    services = json.loads(_compose(
+        "claimsense-production-config", env_file, "-f", "compose.production.yml",
+        "config", "--format", "json", env=clean_env,
+    ).stdout)["services"]
+    assert set(services) == {"agent-worker", "backend", "claims-mcp", "dispatcher", "frontend", "redis"}
+    assert {name for name, service in services.items() if service.get("ports")} == {"frontend"}
+    assert services["frontend"]["ports"][0]["host_ip"] == "127.0.0.1"
+    api = services["backend"]["environment"]
+    worker = services["agent-worker"]["environment"]
+    mcp = services["claims-mcp"]["environment"]
+    assert api["CLAIMSENSE_ENV"] == "production"
+    assert api["AGENT_EXECUTION"] == "queue"
+    assert api["DATABASE_URL"] == "test-api_database_url"
+    assert worker["DATABASE_URL"] == "test-api_database_url"
+    assert mcp["DATABASE_URL"] == "test-decision_database_url"
+    assert mcp["EVIDENCE_DATABASE_URL"] == "test-evidence_database_url"
+    assert {"MIGRATION_DATABASE_URL", "AUTH_BOOTSTRAP_PASSWORD", "DATA_SEED"}.isdisjoint(api)

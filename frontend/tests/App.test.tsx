@@ -49,6 +49,7 @@ describe("App", () => {
     vi.restoreAllMocks();
     localStorage.setItem("claimsense_access_token", "test-token");
     localStorage.setItem("claimsense_reviewer_id", "reviewer-1");
+    localStorage.setItem("claimsense_role", "reviewer");
   });
 
   it("signs a reviewer in through the JWT API and opens the claims workspace", async () => {
@@ -69,7 +70,7 @@ describe("App", () => {
 
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(screen.queryByText(/Choose a demo role/i)).not.toBeInTheDocument();
-    await user.type(screen.getByLabelText("Reviewer ID"), "reviewer-2");
+    await user.type(screen.getByLabelText("User ID"), "reviewer-2");
     await user.type(screen.getByLabelText("Password"), "correct-password");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
@@ -98,7 +99,7 @@ describe("App", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.type(screen.getByLabelText("Reviewer ID"), "reviewer-2");
+    await user.type(screen.getByLabelText("User ID"), "reviewer-2");
     await user.type(screen.getByLabelText("Password"), "wrong-password");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
@@ -108,46 +109,79 @@ describe("App", () => {
     expect(localStorage.getItem("claimsense_access_token")).toBeNull();
   });
 
-  it("creates an account without signing in or storing the password", async () => {
+  it("lands leaders on the ROI dashboard after sign-in", async () => {
     localStorage.clear();
-    const { calls } = mockFetch(baseRoutes((url, init) =>
-      url === "/api/auth/signup" && init?.method === "POST"
-        ? jsonResponse({ reviewer_id: "new.reviewer" }, 201)
-        : undefined));
+    mockFetch(baseRoutes((url, init) => {
+      if (url === "/api/auth/login" && init?.method === "POST") {
+        return jsonResponse({
+          access_token: "leader-token",
+          reviewer_id: "leader-1",
+          organization: "Aster",
+          role: "leader",
+        });
+      }
+      if (url === "/api/leader/roi") {
+        return jsonResponse({
+          generated_at: "2026-12-22T00:00:00Z",
+          queue: { total_open: 0, claimed_amount_total: 0, by_status: {}, oldest_open_days: null },
+          outcomes: { total: 0, by_decision: {}, payout_amount_total: 0, last_recorded_at: null },
+          approvals: {},
+          payouts: {},
+          cost: {
+            assessed_runs: 0, total_tokens: 0, total_cost_usd: 0,
+            avg_cost_usd: null, avg_latency_ms: null, unknown_usage_runs: 0,
+          },
+        });
+      }
+      return undefined;
+    }));
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(screen.getByRole("button", { name: /Create an account/ }));
-    await user.type(screen.getByLabelText("Reviewer ID"), "new.reviewer");
-    await user.type(screen.getByLabelText("Password"), "correct-password");
-    await user.type(screen.getByLabelText("Confirm password"), "correct-password");
-    await user.click(screen.getByRole("button", { name: "Create account" }));
+    await user.type(screen.getByLabelText("User ID"), "leader-1");
+    await user.type(screen.getByLabelText("Password"), "leader-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-    expect(await screen.findByText(/Account created\. Sign in with your credentials/)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(localStorage.getItem("claimsense_access_token")).toBeNull();
-    const signupCall = calls.find((call) => call.url === "/api/auth/signup");
-    expect(JSON.parse(signupCall?.body ?? "{}")).toEqual({
-      reviewer_id: "new.reviewer",
-      password: "correct-password",
-    });
-    expect(screen.getByLabelText("Password")).toHaveValue("");
+    expect(await screen.findByRole("heading", { name: "ROI dashboard" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /ROI/ })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("heading", { name: "Claims workspace" })).not.toBeInTheDocument();
   });
 
-  it("rejects mismatched sign-up passwords without sending credentials", async () => {
+  it("lands devs on diagnostics and admins on the admin console", async () => {
     localStorage.clear();
-    const { calls } = mockFetch(baseRoutes());
+    const { calls } = mockFetch(baseRoutes((url, init) => {
+      if (url === "/api/auth/login" && init?.method === "POST") {
+        const body = JSON.parse(init.body as string) as { reviewer_id: string };
+        return jsonResponse({
+          access_token: `${body.reviewer_id}-token`,
+          reviewer_id: body.reviewer_id,
+          organization: "Aster",
+          role: body.reviewer_id.startsWith("dev") ? "dev" : "admin",
+        });
+      }
+      if (url === "/api/admin/users") return jsonResponse([]);
+      return undefined;
+    }));
     const user = userEvent.setup();
-    render(<App />);
+    const view = render(<App />);
 
-    await user.click(screen.getByRole("button", { name: /Create an account/ }));
-    await user.type(screen.getByLabelText("Reviewer ID"), "new.reviewer");
-    await user.type(screen.getByLabelText("Password"), "correct-password");
-    await user.type(screen.getByLabelText("Confirm password"), "different-password");
-    await user.click(screen.getByRole("button", { name: "Create account" }));
+    await user.type(screen.getByLabelText("User ID"), "dev-1");
+    await user.type(screen.getByLabelText("Password"), "dev-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("heading", { name: "Dev diagnostics" })).toBeInTheDocument();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Passwords do not match.");
-    expect(calls.some((call) => call.url === "/api/auth/signup")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await user.type(screen.getByLabelText("User ID"), "admin-1");
+    await user.type(screen.getByLabelText("Password"), "admin-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("heading", { name: "Admin console" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Create user" })).toBeInTheDocument();
+    expect(calls.some((call) => call.url === "/api/admin/users")).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Claims" }));
+    expect(await screen.findByRole("heading", { name: "Claims workspace" })).toBeInTheDocument();
+    view.unmount();
   });
 
   it("clears an expired JWT session and returns to sign in", async () => {
@@ -162,12 +196,15 @@ describe("App", () => {
     expect(localStorage.getItem("claimsense_reviewer_id")).toBeNull();
   });
 
-  it("runs the approval journey and shows recorded decision with pending delivery", async () => {
+  it("runs the approval journey and shows the simulated payout receipt", async () => {
     const triage = new FakeStream();
     const approve = new FakeStream();
     const { calls } = mockFetch(baseRoutes((url, init) => {
       if (url === "/api/claims/C1/triage" && init?.method === "POST") return sseResponse(triage);
       if (url === "/api/approvals/t1" && init?.method === "POST") return sseResponse(approve);
+      if (url === "/api/claims/C1/payouts/a1") {
+        return jsonResponse({ delivery_state: "SUCCEEDED", receipt: "simulated-receipt-1" });
+      }
       return undefined;
     }));
     const user = userEvent.setup();
@@ -197,9 +234,9 @@ describe("App", () => {
 
     approve.push(doneFrame(4));
     approve.close();
-    expect(await screen.findByText(/Decision recorded · delivery pending/)).toBeInTheDocument();
+    expect(await screen.findByText(/Decision recorded · simulated payout succeeded/)).toBeInTheDocument();
     expect(screen.getByText(/Usage: 120 tokens/)).toBeInTheDocument();
-    // Delivery state is separate from the recorded decision.
+    expect(screen.getByText(/receipt simulated-receipt-1/)).toBeInTheDocument();
     expect(screen.queryByText("Approval required")).not.toBeInTheDocument();
   });
 

@@ -48,14 +48,14 @@ The read token should use `MCP_READ_CLAIM_IDS` as a comma-separated allowlist.
 The default allowlist contains `CLM-20260001`.
 
 For the loopback-only demo, set `JWT_SECRET` to a distinct random value,
-`JWT_TTL_SECONDS=300`, `AUTH_SIGNUP_ENABLED=true`, and
-`AUTH_DEFAULT_ADMIN_ENABLED=true`. Set the bootstrap reviewer to `admin` with
-role `admin` and password `admin123` in your ignored `.env`; keep the default
-claim allowlist restricted to `CLM-20260001`. New sign-ups are stored with
-hashed passwords and receive no claim access until separately assigned. The
-bootstrap credentials are for local demonstration only: keep Compose bound to
-127.0.0.1 and never reuse them outside this demo. The checked-in `.env.example`
-keeps sign-up and default-admin provisioning disabled.
+`JWT_TTL_SECONDS=300`, and `AUTH_DEFAULT_ADMIN_ENABLED=true`. Set the bootstrap
+reviewer to `admin` with role `admin` and password `admin123` in your ignored
+`.env`; keep the default claim allowlist restricted to `CLM-20260001`. Public
+sign-up is disabled: the first admin creates reviewer, leader, dev, and admin
+accounts from the Admin console, where claim scopes, action kinds, and payout
+limits are assigned. The bootstrap credentials are for local demonstration only:
+keep Compose bound to 127.0.0.1 and never reuse them outside this demo. The
+checked-in `.env.example` keeps default-admin provisioning disabled.
 
 The Langfuse profile is included in the demo stack. Fill every `LANGFUSE_*`
 secret in `.env` with a distinct value and use 64 hexadecimal characters for
@@ -160,7 +160,7 @@ uv run --locked python scripts/generate_claims_data.py --seed 42 --claims 60 --o
 uv run --locked python scripts/import_policy.py --data-dir data --emit-manifest
 uv run --locked python scripts/import_policy.py --data-dir data
 uv run --locked python -m db.migrate
-uv run --locked python -c 'from api.app.persistence.datasets import import_dataset; import os; print(import_dataset(os.environ["DATA_DIR"], os.environ["DATABASE_URL"]))'
+uv run --locked python -c 'from backend.app.persistence.datasets import import_dataset; import os; print(import_dataset(os.environ["DATA_DIR"], os.environ["DATABASE_URL"]))'
 ```
 
 Run each service in a separate terminal:
@@ -170,13 +170,21 @@ Run each service in a separate terminal:
 uv run --locked python -m uvicorn mcp_server.server:app --host 127.0.0.1 --port 8001 --lifespan on
 
 # Terminal 2
-uv run --locked python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+uv run --locked python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 
-# Terminal 3
+# Optional Terminal 3 — only needed when AGENT_EXECUTION=queue
+uv run --locked python -m backend.app.worker
+
+# Terminal 4
 cd frontend
 npm ci
 npm run dev
 ```
+
+Local development defaults to `AGENT_EXECUTION=inline`, which executes the
+graph inside the API process, so the worker terminal is optional. Set
+`AGENT_EXECUTION=queue` only when also running `backend.app.worker`; queued
+runs wait in PostgreSQL until a worker claims them.
 
 The frontend development server runs at http://localhost:5173 and expects the
 API through the Nginx proxy only in the Docker frontend. For direct local Vite
@@ -238,17 +246,47 @@ uv run --locked pytest tests/test_ops_compose.py -q
 The smoke test checks Compose configuration with the observability profile but
 does not start Langfuse, avoiding its full memory footprint in ordinary CI.
 
-## 7. Run the payout dispatcher
+## 7. Rehearse the final demo
 
-The dispatcher is intentionally separate from API and MCP processes:
+For a live provider run, add these values to the ignored local `.env` or
+inject them through the deployment's secret store.
 
-```bash
-docker compose --profile dispatch run --rm dispatcher
+```dotenv
+OPENAI_API_KEY=
+LLM_PROVIDER=openai-compatible
+LLM_MODEL=gpt-4o-mini
+EMBEDDING_MODEL=text-embedding-3-small
+LANGFUSE_ENABLED=true
+MCP_READ_CLAIM_IDS=CLM-20260004
+AUTH_BOOTSTRAP_CLAIM_IDS=CLM-20260004
+AUTH_BOOTSTRAP_PAYOUT_LIMIT=1000000
 ```
 
-It claims due payout intents, calls the MCP payout tool and reconciles unknown
-delivery results. Keep it stopped while investigating delivery anomalies.
-`SUCCEEDED` is the only state that confirms delivery.
+Fill the OpenAI key locally. With the default seed and claim count,
+`CLM-20260004` is the clean synthetic case for rehearsing the live model.
+The key-free Compose smoke test uses `CLM-20260003`. When selecting another chat model, use one that supports strict
+structured outputs on Chat Completions. Unless the selected model has
+bundled pricing, set both `LLM_INPUT_USD_PER_1M` and
+`LLM_OUTPUT_USD_PER_1M` from your provider's rates so the budget check can
+reserve the cost of a call. The chat cost shown in the UI covers assessment.
+Embedding calls are billed separately.
+
+The embedding model must support a 256-dimensional float response. Bootstrap
+indexes the policy wording with that model, and the API uses the same model
+for queries. A model change requires rerunning bootstrap before serving
+queries. Runtime embedding requests use the product and claim type plus fixed
+retrieval terms. Claimant statements are excluded from embedding requests.
+
+```bash
+docker compose --profile dispatch --profile observability up --build -d
+docker compose --profile dispatch --profile observability ps
+```
+
+Sign in, triage the synthetic claim and approve the proposal. The decision
+is recorded first. Watch the payout status until it reads `SUCCEEDED` and
+shows a simulator receipt. Then confirm the triage trace in Langfuse. For a
+key-free rehearsal set `LLM_PROVIDER=offline`,
+`EMBEDDING_MODEL=hash-embedding-v1`, and leave the key blank.
 
 ## 8. Troubleshooting
 
@@ -264,7 +302,7 @@ Inspect migration and bootstrap logs:
 ```bash
 docker compose logs bootstrap
 docker compose logs claims-mcp
-docker compose logs api
+docker compose logs backend
 ```
 
 Do not bypass bootstrap: it owns schema migration and runtime evidence

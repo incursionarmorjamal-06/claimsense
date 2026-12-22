@@ -12,6 +12,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from redis import Redis
 from redis.exceptions import RedisError
 
+from backend.app.persistence.runtime import production_mode, verify_runtime_dsn
 from mcp_server.dispatch import Dispatcher, LeasedPayout
 from mcp_server.outbox import PostgresOutbox
 from mcp_server.redis_queue import RedisStreamsQueue, StreamJob
@@ -24,9 +25,9 @@ COMMITTED_STATES = {"PENDING", "FAILED", "SUCCEEDED"}
 def _delivery_result(result: Any, action_id: str) -> str | None:
     if getattr(result, "is_error", False):
         return None
-    data = getattr(result, "data", None)
+    data = getattr(result, "structured_content", None)
     if data is None:
-        data = getattr(result, "structured_content", None)
+        data = getattr(result, "data", None)
     if data is not None and hasattr(data, "model_dump"):
         data = data.model_dump()
     if not isinstance(data, Mapping) or data.get("action_id") != action_id:
@@ -147,7 +148,10 @@ async def main() -> None:
     token = os.environ["MCP_PAYOUT_TOKEN"]
     if not token or any(char.isspace() for char in token):
         raise ValueError("MCP_PAYOUT_TOKEN must be configured")
-    outbox = PostgresOutbox(os.environ["DATABASE_URL"])
+    dsn = os.environ["DATABASE_URL"]
+    if production_mode():
+        verify_runtime_dsn(dsn, "claimsense_decision_runtime")
+    outbox = PostgresOutbox(dsn)
     simulator = PayoutSimulator(Path(os.environ["MCP_PAYOUT_SIMULATOR_DB"]), outbox.active_payout)
     dispatcher = Dispatcher(outbox, simulator)
     for payout in outbox.unknown_payouts():
