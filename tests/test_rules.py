@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from api.app.agent import rules
+from backend.app.agent import rules
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 CLAIMS = {c["claim_id"]: c for c in json.loads((DATA / "claims.json").read_text())}

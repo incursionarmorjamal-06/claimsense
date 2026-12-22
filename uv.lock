@@ -12,7 +12,7 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "claimsense-api",
+    "claimsense-backend",
     "claimsense-mcp",
 ]
 
@@ -348,9 +348,9 @@ wheels = [
 ]
 
 [[package]]
-name = "claimsense-api"
+name = "claimsense-backend"
 version = "0.1.0"
-source = { virtual = "api" }
+source = { virtual = "backend" }
 dependencies = [
     { name = "fastapi" },
     { name = "httpx" },

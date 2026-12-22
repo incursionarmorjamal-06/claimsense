@@ -37,7 +37,9 @@ single-container image. Langfuse recommends at least 4 CPU cores and 16 GiB
 RAM. Keep its credentials in `.env`, use loopback-only published ports, and do
 not expose the MinIO console to untrusted networks.
 
-The API is available on port 8000 and the frontend on port 5173, bound to loopback by default. Change the `*_BIND_ADDRESS` and `*_PUBLISHED_PORT` settings only when deploying behind an appropriately protected reverse proxy. PostgreSQL and MCP are private to the Compose network. API, MCP, bootstrap and frontend runtime containers run without root privileges. The frontend and API wait for health checks; API and MCP wait for the bootstrap job to complete successfully.
+The API is available on port 8000 and the frontend on port 5173, bound to loopback by default. Change the `*_BIND_ADDRESS` and `*_PUBLISHED_PORT` settings only when deploying behind an appropriately protected reverse proxy. PostgreSQL and MCP are private to the Compose network. API, MCP, bootstrap, agent-worker and frontend runtime containers run without root privileges. The frontend and API wait for health checks; API, agent-worker and MCP wait for the bootstrap job to complete successfully.
+
+Triage runs execute on the `agent-worker` service by default (`AGENT_EXECUTION=queue`). The API enqueues `triage_jobs` rows; workers claim them with `FOR UPDATE SKIP LOCKED` and fenced leases, renew the lease between node updates, and publish SSE-visible events to `triage_events`. Scale with `docker compose up -d --scale agent-worker=N`. To run the graph inside the API process instead (local development, debugging), set `AGENT_EXECUTION=inline` and do not start `agent-worker`.
 
 Bootstrap applies the versioned database migrations, generates the configured seed, imports the policy manifest and dataset, then publishes only `claims.json`, `policies.json`, `claim_history.json` and policy wordings into a read-only runtime volume. The generated `customers.json` and `ground_truth.jsonl` remain in the bootstrap container's temporary directory and are removed on exit; they are not copied into images or mounted into runtime services. The default Compose path needs no live model key.
 
@@ -108,8 +110,8 @@ coverage reports.
 ## Single-VM production profile
 
 Use [compose.production.yml](../compose.production.yml) for the release.
-It runs the API, frontend, MCP server, Redis Streams worker, and payout
-simulator. The release uses existing PostgreSQL, Langfuse, and host HTTPS
+It runs the API, frontend, MCP server, the LangGraph agent-worker, the Redis
+Streams worker, and the payout simulator. The release uses existing PostgreSQL, Langfuse, and host HTTPS
 ingress. The frontend binds to loopback for the ingress proxy. Keep MCP,
 Redis, and the API service on private container networks and preserve the
 request timeout and streaming behavior at the HTTPS proxy.

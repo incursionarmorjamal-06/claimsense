@@ -8,7 +8,7 @@ from threading import Barrier, Lock
 
 import pytest
 
-from api.app.approval.service import (
+from backend.app.approval.service import (
     ApprovalService,
     CommitReceipt,
     ReviewContext,
@@ -16,7 +16,7 @@ from api.app.approval.service import (
     ReviewError,
     ReviewRequest,
 )
-from api.app.contracts import ClauseHit, TriageResult
+from backend.app.contracts import ClauseHit, TriageResult
 
 NOW = datetime(2026, 12, 22, tzinfo=UTC)
 

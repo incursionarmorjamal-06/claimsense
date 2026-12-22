@@ -17,21 +17,21 @@ from pathlib import Path
 
 import pytest
 
-from api.app.retrieval import (
+from backend.app.retrieval import (
     NoApplicableClausesError,
     RetrievalScope,
     retrieve,
     scope_for_policy,
 )
-from api.app.retrieval.manifest import (
+from backend.app.retrieval.manifest import (
     ManifestError,
     default_manifest,
     load_manifest,
     manifest_path_for,
     write_default_manifest,
 )
-from api.app.retrieval.service import UnknownScopeError
-from api.app.retrieval.store import CorpusStore
+from backend.app.retrieval.service import UnknownScopeError
+from backend.app.retrieval.store import CorpusStore
 
 GENERAL_MD = """# General Conditions
 
@@ -108,8 +108,8 @@ def test_returns_hits_and_full_clause_map(corpus):
 
 
 def test_offline_workflow_prioritizes_claim_facts_and_checks_revision(tmp_path, monkeypatch):
-    from api.app.agent import graph
-    from api.app.retrieval.embed import EMBEDDING_MODEL
+    from backend.app.agent import graph
+    from backend.app.retrieval.embed import EMBEDDING_MODEL
 
     root = _write_corpus(tmp_path)
     revision = next(e["revision"] for e in default_manifest(root)["entries"]
@@ -317,7 +317,7 @@ class TestPostgresStore:
         dsn = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
         if not dsn:
             pytest.skip("TEST_DATABASE_URL or DATABASE_URL is required for pgvector integration")
-        from api.app.retrieval.store import PostgresStore
+        from backend.app.retrieval.store import PostgresStore
         from scripts.import_policy import import_corpus
 
         wd = _write_corpus(tmp_path)
@@ -352,7 +352,7 @@ class TestPostgresStore:
 def test_openai_embedding_request_keeps_index_order_and_validates_dimensions(monkeypatch):
     import httpx
 
-    from api.app.retrieval import embed
+    from backend.app.retrieval import embed
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-provider-key")
     monkeypatch.setenv("EMBEDDING_MODEL", "text-embedding-3-small")

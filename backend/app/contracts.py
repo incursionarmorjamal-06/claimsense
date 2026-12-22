@@ -23,7 +23,7 @@ class ClauseHit(BaseModel):
 
 
 def search_clauses(query: str, product: str | None = None, k: int = 5) -> list[ClauseHit]:
-    """Implemented by api/app/retrieval. Kept here as the contract signature."""
+    """Implemented by backend/app/retrieval. Kept here as the contract signature."""
     raise NotImplementedError
 
 

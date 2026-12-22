@@ -1,5 +1,5 @@
-from api.app.retrieval.bm25 import search_clauses_local
-from api.app.retrieval.service import (
+from backend.app.retrieval.bm25 import search_clauses_local
+from backend.app.retrieval.service import (
     ClauseRecord,
     NoApplicableClausesError,
     RetrievalError,

@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from api.app.agent import graph, rules
-from api.app.guards.guardrails import validate_output
+from backend.app.agent import graph, rules
+from backend.app.guards.guardrails import validate_output
 
 
 def policy(**updates):

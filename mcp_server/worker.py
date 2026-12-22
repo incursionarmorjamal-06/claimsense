@@ -12,7 +12,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from redis import Redis
 from redis.exceptions import RedisError
 
-from api.app.persistence.runtime import production_mode, verify_runtime_dsn
+from backend.app.persistence.runtime import production_mode, verify_runtime_dsn
 from mcp_server.dispatch import Dispatcher, LeasedPayout
 from mcp_server.outbox import PostgresOutbox
 from mcp_server.redis_queue import RedisStreamsQueue, StreamJob

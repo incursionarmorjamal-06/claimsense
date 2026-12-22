@@ -16,16 +16,18 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg import AsyncConnection, Error
 
-from api.app.agent.graph import build_graph
-from api.app.agent.llm import config_from_env
-from api.app.auth import ensure_bootstrap_reviewer
-from api.app.auth import router as auth_router
-from api.app.observability import flush_traces, instrumentation_error_count, is_enabled
-from api.app.persistence.checkpointer import postgres_checkpointer
-from api.app.persistence.runtime import production_mode, verify_runtime_dsn
-from api.app.retrieval.embed import EMBEDDING_MODEL, configured_model
-from api.app.routes.triage import drain_runs
-from api.app.routes.triage import router as triage_router
+from backend.app.agent.graph import build_graph
+from backend.app.agent.llm import config_from_env
+from backend.app.auth import ensure_bootstrap_reviewer
+from backend.app.auth import router as auth_router
+from backend.app.observability import flush_traces, instrumentation_error_count, is_enabled
+from backend.app.persistence.checkpointer import postgres_checkpointer
+from backend.app.persistence.runtime import production_mode, verify_runtime_dsn
+from backend.app.retrieval.embed import EMBEDDING_MODEL, configured_model
+from backend.app.routes.admin import router as admin_router
+from backend.app.routes.dashboards import router as dashboards_router
+from backend.app.routes.triage import drain_runs
+from backend.app.routes.triage import router as triage_router
 from db.migrate import migrate, verify_applied
 
 logger = logging.getLogger(__name__)
@@ -93,6 +95,8 @@ if origins:
     )
 app.include_router(triage_router)
 app.include_router(auth_router)
+app.include_router(admin_router)
+app.include_router(dashboards_router)
 
 _metrics: defaultdict[str, float] = defaultdict(float)
 _started = time.time()
@@ -152,4 +156,4 @@ async def metrics():
 
 @app.get("/")
 async def root():
-    return {"service": "claimsense-api", "docs": "/docs"}
+    return {"service": "claimsense-backend", "docs": "/docs"}

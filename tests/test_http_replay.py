@@ -8,8 +8,8 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from starlette.requests import Request
 
-from api.app.auth import AuthReviewer
-from api.app.routes import triage
+from backend.app.auth import AuthReviewer
+from backend.app.routes import triage
 
 
 def _authorized_request(monkeypatch, claim_ids=frozenset({"claim-1"})):

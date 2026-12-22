@@ -19,13 +19,13 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from api.app.contracts import ClauseHit
-from api.app.retrieval.bm25 import BM25Index
-from api.app.retrieval.clauses import Clause
-from api.app.retrieval.embed import EMBEDDING_DIMS, EMBEDDING_MODEL, EmbeddingError, embed_batch
+from backend.app.contracts import ClauseHit
+from backend.app.retrieval.bm25 import BM25Index
+from backend.app.retrieval.clauses import Clause
+from backend.app.retrieval.embed import EMBEDDING_DIMS, EMBEDDING_MODEL, EmbeddingError, embed_batch
 
 if TYPE_CHECKING:
-    from api.app.retrieval.store import ClauseRow, ClauseStore
+    from backend.app.retrieval.store import ClauseRow, ClauseStore
 
 Ranking = Literal["hybrid", "bm25", "vector"]
 RRF_RANK_CONSTANT = 60
@@ -126,7 +126,7 @@ def retrieve(scope: RetrievalScope, query: str, k: int = 5, *,
              priority_ids: Sequence[str] = ()) -> RetrievalResult:
     """Return scoped clauses and top hits, placing applicable priority IDs first."""
     if store is None:
-        from api.app.retrieval.store import default_store
+        from backend.app.retrieval.store import default_store
         store = default_store(data_dir, manifest_path)
     rows = store.scoped_clauses(scope)
     if not rows:

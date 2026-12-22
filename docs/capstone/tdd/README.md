@@ -8,16 +8,16 @@
 
 | Seat | TDD | Exclusive implementation files | Independent first task |
 | --- | --- | --- | --- |
-| A | [01 Workflow · R1](01-workflow.md) | api/app/agent/ except llm.py, test_rules and test_workflow | Rule boundaries and graph with fake tools |
-| B | [02 Retrieval · R2](02-retrieval.md) | api/app/retrieval/, scripts/import_policy.py, test_retrieval_eval and test_retrieval | Manifest, scoped search and expiry cases |
-| B | [01B Model · R1](01b-model.md) | api/app/agent/llm.py, test_model | Mocked model and cost accounting |
-| C | [03 Storage · R3](03-persistence-mcp.md) | db/, api/app/persistence/, test_persistence | Migrations, run and replay fixtures |
-| C | [03B Approval · R3](03b-approval.md) | api/app/approval/, test_approval | Review races with fake registry |
+| A | [01 Workflow · R1](01-workflow.md) | backend/app/agent/ except llm.py, test_rules and test_workflow | Rule boundaries and graph with fake tools |
+| B | [02 Retrieval · R2](02-retrieval.md) | backend/app/retrieval/, scripts/import_policy.py, test_retrieval_eval and test_retrieval | Manifest, scoped search and expiry cases |
+| B | [01B Model · R1](01b-model.md) | backend/app/agent/llm.py, test_model | Mocked model and cost accounting |
+| C | [03 Storage · R3](03-persistence-mcp.md) | db/, backend/app/persistence/, test_persistence | Migrations, run and replay fixtures |
+| C | [03B Approval · R3](03b-approval.md) | backend/app/approval/, test_approval | Review races with fake registry |
 | D | [03C MCP and dispatch · R3](03c-mcp-delivery.md) | mcp_server/, test_mcp and test_dispatch | Tool permissions and fake receipts |
 | D | [07 Operations · R7](07-operations.md), [08 Observability · R7](08-observability.md) | Compose, .github/workflows/, .env.example, API Dockerfile and pyproject, docs/ops.md, observability module and tests | Service wiring, Langfuse privacy contract and CI paths |
-| E | [04 HTTP and SSE · R4](04-handler-experience.md) | api/app/routes/, api/app/contracts.py, api/app/main.py, test_http | Replay and approval transport doubles |
+| E | [04 HTTP and SSE · R4](04-handler-experience.md) | backend/app/routes/, backend/app/contracts.py, backend/app/main.py, test_http | Replay and approval transport doubles |
 | E | [04B Browser · R4](04b-browser.md) | frontend/ including proxy, image and browser tests | Replay saved frames in UI |
-| F | [06 Safety · R6](06-safety.md) | api/app/guards/, docs/redteam.md, test_guards and test_safety | Canary and refusal fixtures |
+| F | [06 Safety · R6](06-safety.md) | backend/app/guards/, docs/redteam.md, test_guards and test_safety | Canary and refusal fixtures |
 | F | [05 Evaluation · R5](05-evaluation.md) | eval/, docs/eval_report.md, test_evaluation | Scorer negative controls |
 
 Test names denote `tests/<name>*.py`. Each owner keeps local fixtures with their tests. C lands schema requests from B and D. E lands agreed Pydantic changes. D lands shared Python dependencies. A owns graph wiring and docs/framing.md and docs/decisions.md. The coordinator maintains this index, review and shared examples. Route any cross-owner change through the listed writer.

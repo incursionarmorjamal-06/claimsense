@@ -2,8 +2,8 @@ import asyncio
 
 from starlette.requests import Request
 
-from api.app.auth import AuthReviewer
-from api.app.routes import triage
+from backend.app.auth import AuthReviewer
+from backend.app.routes import triage
 
 
 def test_claim_detail_resolves_policy_from_claim_id_and_screens_bindings(monkeypatch):
@@ -71,7 +71,7 @@ def test_claim_detail_resolves_policy_from_claim_id_and_screens_bindings(monkeyp
 def test_production_configuration_rejects_simulated_auth_and_migrator(monkeypatch):
     import pytest
 
-    from api.app.main import _validate_production_api
+    from backend.app.main import _validate_production_api
 
     monkeypatch.setenv("SIMULATED_AUTH_ENABLED", "true")
     with pytest.raises(RuntimeError, match="authenticated reviewers"):
@@ -86,7 +86,7 @@ def test_production_configuration_rejects_simulated_auth_and_migrator(monkeypatc
 def test_production_configuration_rejects_plaintext_embedding_endpoint(monkeypatch):
     import pytest
 
-    from api.app.main import _validate_production_api
+    from backend.app.main import _validate_production_api
 
     for name in ("SIMULATED_AUTH_ENABLED", "AUTH_BOOTSTRAP_PASSWORD", "MIGRATION_DATABASE_URL"):
         monkeypatch.delenv(name, raising=False)

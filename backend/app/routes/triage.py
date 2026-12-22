@@ -15,19 +15,52 @@ from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
-from api.app.agent.graph import McpClient, build_graph, new_thread_id
-from api.app.approval.postgres import stage_approval
-from api.app.approval.service import ReviewError
-from api.app.auth import AuthReviewer, get_current_reviewer
-from api.app.contracts import ApprovalIn, ClaimDetail, ClaimSummary, TriageResult, TriageStatus
-from api.app.guards.guardrails import screen_claimant_text
-from api.app.observability import start_run_trace
+from backend.app import jobs
+from backend.app.agent.graph import McpClient, build_graph, new_thread_id
+from backend.app.approval.postgres import stage_approval
+from backend.app.approval.service import ReviewError
+from backend.app.auth import AuthReviewer, can_access_claims, get_current_reviewer
+from backend.app.contracts import ApprovalIn, ClaimDetail, ClaimSummary, TriageResult, TriageStatus
+from backend.app.guards.guardrails import screen_claimant_text
+from backend.app.observability import start_run_trace
 
 router = APIRouter()
 
 _mcp_read = McpClient()
 _running: dict[str, asyncio.Task] = {}
 _reviewing: set[str] = set()
+
+
+def run_is_active(thread_id: str) -> bool:
+    task = _running.get(thread_id)
+    return task is not None and not task.done()
+
+
+async def run_active(thread_id: str) -> bool:
+    if jobs.execution_mode() == "queue":
+        return await jobs.has_active(thread_id)
+    return run_is_active(thread_id)
+
+
+def _halted_done_payload(claim_id: str, thread_id: str) -> dict:
+    return {
+        "claim_id": claim_id,
+        "run_id": thread_id,
+        "thread_id": thread_id,
+        "decision": "NEEDS_INFO",
+        "payout_amount": 0,
+        "primary_clause": "",
+        "cited_clauses": [],
+        "missing_documents": [],
+        "fraud_indicators": [],
+        "rationale": "",
+        "status": "halted",
+        "stop_reason": "cancelled",
+        "tokens": None,
+        "cost_usd": None,
+        "usage_status": "unknown",
+        "latency_ms": 0,
+    }
 
 
 async def drain_runs() -> None:
@@ -39,7 +72,9 @@ def _sse(event: str, data: dict, cursor: str) -> str:
 
 
 def _require_claim_access(reviewer: AuthReviewer, claim_id: str) -> None:
-    if claim_id not in reviewer.claim_ids:
+    if reviewer.role == "admin":
+        return
+    if not can_access_claims(reviewer.role) or claim_id not in reviewer.claim_ids:
         raise HTTPException(403, "claim not authorized")
 
 
@@ -48,8 +83,11 @@ def _require_claim_access(reviewer: AuthReviewer, claim_id: str) -> None:
 @router.get("/claims", response_model=list[ClaimSummary])
 async def list_claims(request: Request):
     reviewer = await get_current_reviewer(request)
+    if not can_access_claims(reviewer.role):
+        return []
     rows = await _mcp_read.call("list_open_claims")
-    rows = [row for row in rows if row.get("claim_id") in reviewer.claim_ids]
+    if reviewer.role != "admin":
+        rows = [row for row in rows if row.get("claim_id") in reviewer.claim_ids]
     return [ClaimSummary(**{k: r.get(k) for k in
             ("claim_id", "product", "claim_type", "claimed_amount",
              "incident_date", "reported_date", "status")}) for r in rows]
@@ -268,7 +306,8 @@ async def _publish(thread_id: str, event: str, payload: dict) -> None:
                          (thread_id, event, Jsonb(payload)))
 
 
-async def _execute(g, thread_id: str, initial: dict | Command | None) -> None:
+async def _execute(g, thread_id: str, initial: dict | Command | None, *,
+                   tick=None, claim_id: str | None = None) -> str:
     config = {"configurable": {"thread_id": thread_id}}
     started = time.time()
     trace = start_run_trace(thread_id, mode="interactive")
@@ -280,6 +319,7 @@ async def _execute(g, thread_id: str, initial: dict | Command | None) -> None:
         else:
             snapshot = await g.aget_state(config)
             seen = len(snapshot.values.get("events", []))
+        cancelled = False
         async for chunk in g.astream(initial, config, stream_mode="updates"):
             for node, update in chunk.items():
                 if node not in NODE_STATUS:
@@ -291,6 +331,19 @@ async def _execute(g, thread_id: str, initial: dict | Command | None) -> None:
                     if entry["event"] in {"evidence", "guard"}:
                         await _publish(thread_id, entry["event"], entry["data"])
                 seen = max(seen, len(events))
+            if tick is not None:
+                verdict = await tick()
+                if verdict == "cancel":
+                    cancelled = True
+                    break
+                if verdict == "lost":
+                    trace.finish(status="stopped")
+                    return "lease_lost"
+        if cancelled:
+            await _publish(thread_id, "done",
+                           _halted_done_payload(claim_id or "", thread_id))
+            trace.finish(status="stopped")
+            return "cancelled"
         snap = await g.aget_state(config)
         claim = snap.values.get("claim")
         claim_version = (
@@ -327,18 +380,38 @@ async def _execute(g, thread_id: str, initial: dict | Command | None) -> None:
             cost_usd=result.cost_usd,
             usage_status=result.usage_status,
         )
+        return "completed"
     except Exception:
         trace.finish(status="failed")
         await _publish(thread_id, "error", {"thread_id": thread_id, "message": "triage failed"})
+        return "failed"
     except asyncio.CancelledError:
         trace.finish(status="stopped")
         await _publish(thread_id, "error", {"thread_id": thread_id, "message": "triage cancelled"})
+        return "cancelled"
 
 
 def _launch(g, thread_id: str, initial: dict | Command | None) -> None:
+    if jobs.execution_mode() == "queue":
+        asyncio.create_task(_enqueue(thread_id, initial))
+        return
     task = asyncio.create_task(_execute(g, thread_id, initial))
     _running[thread_id] = task
     task.add_done_callback(lambda _: _running.pop(thread_id, None))
+
+
+async def _enqueue(thread_id: str, initial: dict | Command | None) -> None:
+    try:
+        if isinstance(initial, Command):
+            kind, payload = "resume", {"resume": initial.resume, "input": None}
+        elif initial is None:
+            kind, payload = "resume", {"resume": None, "input": None}
+        else:
+            kind, payload = "start", {"resume": None, "input": initial}
+        await jobs.enqueue(thread_id, kind, payload)
+    except Exception:
+        await _publish(thread_id, "error",
+                       {"thread_id": thread_id, "message": "triage failed"})
 
 
 def _stream(thread_id: str, cursor: int = 0, snapshot: dict | None = None) -> StreamingResponse:
@@ -351,8 +424,13 @@ def _stream(thread_id: str, cursor: int = 0, snapshot: dict | None = None) -> St
                 rows = await (await db.execute(
                     "SELECT seq,event,payload FROM triage_events WHERE thread_id=%s AND seq>%s ORDER BY seq",
                     (thread_id, cursor))).fetchall()
+            terminal = False
             for cursor, event, payload in rows:
                 yield _sse(event, payload, f"{thread_id}.{cursor}")
+                if event in jobs.TERMINAL_EVENTS:
+                    terminal = True
+            if terminal:
+                return
             if thread_id not in _running:
                 async with await _journal() as db:
                     latest_row = await (await db.execute(
@@ -502,24 +580,21 @@ async def cancel_run(run_id: str, request: Request,
     task = _running.pop(run_id, None)
     if task is not None and not task.done():
         task.cancel()
-    await _publish(run_id, "done", {
-        "claim_id": claim_id,
-        "run_id": run_id,
-        "thread_id": run_id,
-        "decision": "NEEDS_INFO",
-        "payout_amount": 0,
-        "primary_clause": "",
-        "cited_clauses": [],
-        "missing_documents": [],
-        "fraud_indicators": [],
-        "rationale": "",
-        "status": "halted",
-        "stop_reason": "cancelled",
-        "tokens": None,
-        "cost_usd": None,
-        "usage_status": "unknown",
-        "latency_ms": 0,
-    })
+    if jobs.execution_mode() == "queue":
+        await jobs.request_cancel(run_id)
+        if await jobs.has_active(run_id):
+            return {"status": "cancelled", "run_id": run_id}
+        async with await _journal() as db:
+            finished = await (await db.execute(
+                """SELECT 1 FROM triage_events
+                   WHERE thread_id=%s AND event IN ('done','error') LIMIT 1""",
+                (run_id,),
+            )).fetchone()
+        if finished is not None:
+            await jobs.clear_cancel(run_id)
+            return {"status": "cancelled", "run_id": run_id}
+        await jobs.clear_cancel(run_id)
+    await _publish(run_id, "done", _halted_done_payload(claim_id, run_id))
     return {"status": "cancelled", "run_id": run_id}
 
 
@@ -557,10 +632,10 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
             and recorded.get("claim_version") == body.expected_claim_version
             and recorded.get("proposal_version") == body.expected_proposal_version
         ):
-            if snap.next == ("act",) and thread_id not in _running:
+            if snap.next == ("act",) and not await run_active(thread_id):
                 _launch(g, thread_id, None)
             return _stream(thread_id)
-    if (thread_id in _running or not snap or snap.next != ("approval_gate",)
+    if ((await run_active(thread_id)) or not snap or snap.next != ("approval_gate",)
             or not any(task.interrupts for task in snap.tasks)):
         raise HTTPException(409, "review the current proposal")
     checkpoint_id = snap.config["configurable"].get("checkpoint_id")
@@ -623,7 +698,7 @@ async def approve(thread_id: str, body: ApprovalIn, request: Request,
     if cursor_row is None:
         raise HTTPException(500, "event cursor unavailable")
     cursor = cursor_row[0]
-    if thread_id in _running or thread_id in _reviewing:
+    if await run_active(thread_id) or thread_id in _reviewing:
         raise HTTPException(409, "review already processing")
     resume: dict[str, object] = {
         "approve": body.choice != "reject",

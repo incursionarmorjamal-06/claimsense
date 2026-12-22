@@ -406,7 +406,7 @@ def _provider_response_from_payload(data: Any) -> ProviderResponse:
 
 
 def _offline_payload(screened_input: Mapping[str, Any], hits: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    from api.app.agent import rules
+    from backend.app.agent import rules
 
     payload = _json_copy(dict(screened_input))
     claim = payload.get("claim") if isinstance(payload.get("claim"), dict) else payload

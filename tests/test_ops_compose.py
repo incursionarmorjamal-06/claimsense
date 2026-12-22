@@ -224,10 +224,10 @@ def test_key_free_compose_startup_and_safe_replay():
             _, metrics = _request(f"{api_url}/metrics")
             assert "claimsense_uptime_seconds" in metrics
 
-            for service in ("api", "claims-mcp", "frontend"):
+            for service in ("backend", "claims-mcp", "frontend"):
                 uid = _compose(project, env_file, "exec", "-T", service, "id", "-u").stdout.strip()
                 assert uid != "0", f"{service} must run as non-root"
-            for service in ("api", "claims-mcp"):
+            for service in ("backend", "claims-mcp"):
                 _compose(
                     project,
                     env_file,
@@ -261,7 +261,7 @@ def test_key_free_compose_startup_and_safe_replay():
             assert isinstance(approval["proposal_version"], int) and approval["proposal_version"] > 0
             thread_id = approval["thread_id"]
 
-            _compose(project, env_file, "restart", "api")
+            _compose(project, env_file, "restart", "backend")
             _wait_for(f"{api_url}/health", expect_json=True)
             _, replay = _request(
                 f"{api_url}/claims/{claim_id}/events/{thread_id}",
@@ -456,7 +456,7 @@ def test_key_free_compose_startup_and_safe_replay():
                     check=False,
                 )
                 assert failed_start.returncode != 0, "invalid migration credentials must fail bootstrap"
-                for service in ("api", "claims-mcp"):
+                for service in ("backend", "claims-mcp"):
                     containers = _compose(
                         failure_project,
                         failure_env,
@@ -505,13 +505,16 @@ def test_production_compose_uses_separate_runtime_logins_without_seed(tmp_path):
         "claimsense-production-config", env_file, "-f", "compose.production.yml",
         "config", "--format", "json",
     ).stdout)["services"]
-    assert set(services) == {"api", "claims-mcp", "dispatcher", "frontend", "redis"}
+    assert set(services) == {"agent-worker", "backend", "claims-mcp", "dispatcher", "frontend", "redis"}
     assert {name for name, service in services.items() if service.get("ports")} == {"frontend"}
     assert services["frontend"]["ports"][0]["host_ip"] == "127.0.0.1"
-    api = services["api"]["environment"]
+    api = services["backend"]["environment"]
+    worker = services["agent-worker"]["environment"]
     mcp = services["claims-mcp"]["environment"]
     assert api["CLAIMSENSE_ENV"] == "production"
+    assert api["AGENT_EXECUTION"] == "queue"
     assert api["DATABASE_URL"] == "test-api_database_url"
+    assert worker["DATABASE_URL"] == "test-api_database_url"
     assert mcp["DATABASE_URL"] == "test-decision_database_url"
     assert mcp["EVIDENCE_DATABASE_URL"] == "test-evidence_database_url"
     assert {"MIGRATION_DATABASE_URL", "AUTH_BOOTSTRAP_PASSWORD", "DATA_SEED"}.isdisjoint(api)

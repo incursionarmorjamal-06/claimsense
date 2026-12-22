@@ -28,9 +28,9 @@ or dataset payload. The JSON evaluation report remains the source of record.
 
 ## Boundaries and failure behavior
 
-- `api/app/observability.py` owns Langfuse configuration, opaque trace IDs,
+- `backend/app/observability.py` owns Langfuse configuration, opaque trace IDs,
   allowlisted metadata/scores, flush and instrumentation-error counting.
-- `api/app/routes/triage.py` starts observations for interactive and
+- `backend/app/routes/triage.py` starts observations for interactive and
   read-only assessment runs; trace creation/completion errors cannot change
   the triage result.
 - `eval/harness.py` sends the allowlisted deterministic case scores when

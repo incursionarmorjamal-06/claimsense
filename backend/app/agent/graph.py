@@ -19,13 +19,18 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from api.app.agent import llm, rules
-from api.app.guards.guardrails import budget_check, budgets, screen_evidence, validate_output
-from api.app.retrieval import search_clauses
-from api.app.retrieval.clauses import load_clauses
-from api.app.retrieval.embed import EMBEDDING_MODEL, EmbeddingError, configured_model
-from api.app.retrieval.service import RetrievalError, UnknownScopeError, retrieve, scope_for_policy
-from api.app.retrieval.store import CorpusStore, PostgresStore
+from backend.app.agent import llm, rules
+from backend.app.guards.guardrails import budget_check, budgets, screen_evidence, validate_output
+from backend.app.retrieval import search_clauses
+from backend.app.retrieval.clauses import load_clauses
+from backend.app.retrieval.embed import EMBEDDING_MODEL, EmbeddingError, configured_model
+from backend.app.retrieval.service import (
+    RetrievalError,
+    UnknownScopeError,
+    retrieve,
+    scope_for_policy,
+)
+from backend.app.retrieval.store import CorpusStore, PostgresStore
 
 DATA_DIR = os.environ.get("DATA_DIR", "./data")
 
@@ -221,7 +226,7 @@ async def retrieve_clauses_node(state: AgentState) -> AgentState:
 
 
 def _clause_hit(c) -> "object":
-    from api.app.contracts import ClauseHit
+    from backend.app.contracts import ClauseHit
     return ClauseHit(clause_id=c.clause_id, title=c.title, text=c.text, score=0.0)
 
 

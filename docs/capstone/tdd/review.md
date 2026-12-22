@@ -6,13 +6,13 @@
 
 | Priority and evidence | Failure | Design correction and verification |
 | --- | --- | --- |
-| Critical · BRD 3/6, [MCP scopes](../../../mcp_server/server.py#L28), [graph actions](../../../api/app/agent/graph.py#L330) | Read credentials can write. Separate decision and payout calls permit partial success. | 03B/03C use a single approved commit and dispatcher. Deny every read-token write and kill dispatch after acceptance. |
-| Critical · BRD 5/7, [triage/run](../../../api/app/routes/triage.py#L135), [harness](../../../eval/harness.py#L69) | The harness calls the interactive graph. Running an evaluation can trigger side effects. | 01/04/05 isolate assessment with no durable writer. Verify every decision branch and unchanged stores. |
-| High · BRD 3, [ApprovalIn](../../../api/app/contracts.py#L37) | A thread plus reviewer string cannot establish which version was reviewed. Old requests can approve edited work. | 03B/04 require versions and server validation. Replay an old approval after edit and restart. Expect conflict and no outcome. |
+| Critical · BRD 3/6, [MCP scopes](../../../mcp_server/server.py#L28), [graph actions](../../../backend/app/agent/graph.py#L330) | Read credentials can write. Separate decision and payout calls permit partial success. | 03B/03C use a single approved commit and dispatcher. Deny every read-token write and kill dispatch after acceptance. |
+| Critical · BRD 5/7, [triage/run](../../../backend/app/routes/triage.py#L135), [harness](../../../eval/harness.py#L69) | The harness calls the interactive graph. Running an evaluation can trigger side effects. | 01/04/05 isolate assessment with no durable writer. Verify every decision branch and unchanged stores. |
+| High · BRD 3, [ApprovalIn](../../../backend/app/contracts.py#L37) | A thread plus reviewer string cannot establish which version was reviewed. Old requests can approve edited work. | 03B/04 require versions and server validation. Replay an old approval after edit and restart. Expect conflict and no outcome. |
 | High · BRD 4, [generated policy fields](../../../scripts/generate_claims_data.py#L470) | Policy wording version is absent. Incident-date filtering can hide the clause needed for an out-of-period denial. | 02/03 bind a manifest at import. Test expired policy with GEN-1.1 and conflicting publications. |
 | High · BRD 7, [scorer](../../../eval/harness.py#L20) | A secondary citation can mask a wrong primary. Partial fraud recall counts as success. Distractor accuracy can hide false referrals. | 05 adds negative controls and rescores both runs. Confirm exact organizer definitions before claiming rubric scores. |
-| High · BRD journey, [stream](../../../api/app/routes/triage.py#L146) | Retrying the stream POST risks a second run. A disconnect can interrupt execution. | 03/04/04B separate start and replay. Drop the connection before the first event and reuse the command key. Assert one run. |
-| Medium · BRD 7, [result assembly](../../../api/app/routes/triage.py#L78) | Zero usage can hide provider costs. | 01B/04 distinguish offline and unknown usage. Compare provider fixture, JSON, SSE and report. |
+| High · BRD journey, [stream](../../../backend/app/routes/triage.py#L146) | Retrying the stream POST risks a second run. A disconnect can interrupt execution. | 03/04/04B separate start and replay. Drop the connection before the first event and reuse the command key. Assert one run. |
+| Medium · BRD 7, [result assembly](../../../backend/app/routes/triage.py#L78) | Zero usage can hide provider costs. | 01B/04 distinguish offline and unknown usage. Compare provider fixture, JSON, SSE and report. |
 
 ### Reproduced scoring failure
 

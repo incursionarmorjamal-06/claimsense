@@ -24,15 +24,15 @@ from datetime import date
 from pathlib import Path
 from typing import Protocol
 
-from api.app.retrieval.clauses import clause_text, iter_clause_parts
-from api.app.retrieval.embed import EMBEDDING_MODEL, embed_text
-from api.app.retrieval.manifest import (
+from backend.app.retrieval.clauses import clause_text, iter_clause_parts
+from backend.app.retrieval.embed import EMBEDDING_MODEL, embed_text
+from backend.app.retrieval.manifest import (
     GENERAL,
     load_manifest,
     manifest_path_for,
     wording_digests,
 )
-from api.app.retrieval.service import RetrievalScope, UnknownScopeError
+from backend.app.retrieval.service import RetrievalScope, UnknownScopeError
 
 
 @dataclass(frozen=True)

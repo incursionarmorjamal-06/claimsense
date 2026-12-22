@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from api.app.contracts import ApprovalIn, TriageResult
+from backend.app.contracts import ApprovalIn, TriageResult
 
 
 def test_approval_contract_requires_positive_integer_versions():

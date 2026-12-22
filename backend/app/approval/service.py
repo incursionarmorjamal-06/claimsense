@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal, Protocol
 
-from api.app.contracts import ClauseHit, TriageResult
-from api.app.guards.guardrails import screen_claimant_text
+from backend.app.contracts import ClauseHit, TriageResult
+from backend.app.guards.guardrails import screen_claimant_text
 
 
 class ReviewError(ValueError):
@@ -220,7 +220,7 @@ class ApprovalService:
         if (
             reviewer is None
             or not reviewer.enabled
-            or reviewer.role != "reviewer"
+            or reviewer.role not in {"reviewer", "admin"}
             or reviewer.organization != context.organization
             or context.claim_id not in reviewer.claim_ids
             or proposal.action_kind not in reviewer.action_kinds

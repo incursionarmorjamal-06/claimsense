@@ -4,7 +4,7 @@
 
 ## Scope and design
 
-Implement BRD §2/GEN-2.2 and §2.4 in `api/app/agent/`. The graph owns transitions, rules, settlement, checkpoint consumption and the adapter call site. R2 supplies evidence retrieval, R3 supplies durable review/action services and R6 supplies guards.
+Implement BRD §2/GEN-2.2 and §2.4 in `backend/app/agent/`. The graph owns transitions, rules, settlement, checkpoint consumption and the adapter call site. R2 supplies evidence retrieval, R3 supplies durable review/action services and R6 supplies guards.
 
 1. Accept an opaque run identity and claim reference. Load screened evidence and apply the R6 intake check before it enters graph state. Keep identifiers, versions, screened rule inputs, citation snapshots, counters and usage in typed state.
 2. Apply fraud → policy period → exclusion or failed cover condition → missing docs → covered. Keep facts, precedence and nearest-rupee settlement deterministic. Use the [01B adapter](01b-model.md) for exclusion judgment and rationale. Preserve the offline fallback and reconcile its output with the same rules.

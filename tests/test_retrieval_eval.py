@@ -2,10 +2,10 @@ import json
 from pathlib import Path
 from time import perf_counter
 
-from api.app.retrieval import retrieve, scope_for_policy, search_clauses
-from api.app.retrieval.manifest import write_default_manifest
-from api.app.retrieval.service import Ranking
-from api.app.retrieval.store import CorpusStore
+from backend.app.retrieval import retrieve, scope_for_policy, search_clauses
+from backend.app.retrieval.manifest import write_default_manifest
+from backend.app.retrieval.service import Ranking
+from backend.app.retrieval.store import CorpusStore
 from eval.harness import aggregate, score_case
 
 

@@ -8,8 +8,8 @@ from uuid import uuid4
 import psycopg
 from psycopg.types.json import Jsonb
 
-from api.app.approval.service import CommitReceipt, ReviewContext, ReviewError, freeze_proposal
-from api.app.contracts import ClauseHit, TriageResult
+from backend.app.approval.service import CommitReceipt, ReviewContext, ReviewError, freeze_proposal
+from backend.app.contracts import ClauseHit, TriageResult
 
 
 def stage_approval(
@@ -132,7 +132,7 @@ class PostgresApprovalBackend:
                 raise ReviewError("approval_expired")
             reviewer = db.execute(
                 """SELECT 1 FROM reviewers WHERE reviewer_id=%s AND organization=%s AND enabled
-                   AND role='reviewer' AND %s=ANY(claim_ids) AND 'record_decision'=ANY(action_kinds)
+                   AND role IN ('reviewer','admin') AND %s=ANY(claim_ids) AND 'record_decision'=ANY(action_kinds)
                    AND payout_limit >= %s""",
                 (reviewer_id, record["organization"], claim_id, payload["payout_amount"]),
             ).fetchone()

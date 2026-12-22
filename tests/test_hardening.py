@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 from starlette.requests import Request
 
-from api.app.agent import graph
-from api.app.auth import AuthReviewer
-from api.app.retrieval.manifest import default_manifest
-from api.app.routes import triage
+from backend.app.agent import graph
+from backend.app.auth import AuthReviewer
+from backend.app.retrieval.manifest import default_manifest
+from backend.app.routes import triage
 from eval.harness import aggregate, score_case
 
 
@@ -76,7 +76,7 @@ def test_start_replay_and_review_bind_to_one_version(postgres_url, monkeypatch):
     from fastapi import FastAPI
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-    from api.app.approval.postgres import PostgresApprovalBackend
+    from backend.app.approval.postgres import PostgresApprovalBackend
 
     data_dir = Path(graph.DATA_DIR)
     claims = json.loads((data_dir / "claims.json").read_text())

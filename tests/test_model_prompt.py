@@ -4,8 +4,8 @@ from dataclasses import replace
 
 import httpx
 
-from api.app.agent import graph
-from api.app.agent.llm import _build_messages
+from backend.app.agent import graph
+from backend.app.agent.llm import _build_messages
 
 
 def test_assessment_template_keeps_claimant_text_in_user_message():
@@ -46,7 +46,7 @@ def test_graph_assessment_prompt_uses_templates_and_preserves_claimant_text():
 
 
 def test_env_selected_chat_model_uses_the_structured_openai_request(monkeypatch):
-    from api.app.agent import llm
+    from backend.app.agent import llm
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-provider-key")
     monkeypatch.setenv("LLM_PROVIDER", "openai-compatible")

@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /srv
 COPY --from=ghcr.io/astral-sh/uv:0.7.20 /uv /uvx /bin/
 COPY pyproject.toml uv.lock ./
-COPY api/pyproject.toml api/pyproject.toml
+COPY backend/pyproject.toml backend/pyproject.toml
 COPY mcp_server/pyproject.toml mcp_server/pyproject.toml
 RUN uv sync --locked --no-dev --package claimsense-mcp \
     && groupadd --system --gid 10001 claimsense \
@@ -15,7 +15,7 @@ RUN uv sync --locked --no-dev --package claimsense-mcp \
     && mkdir -p /simulator \
     && chown claimsense:claimsense /simulator
 COPY mcp_server ./mcp_server
-COPY api/app ./api/app
+COPY backend/app ./backend/app
 COPY db ./db
 USER 10001:10001
 EXPOSE 8001

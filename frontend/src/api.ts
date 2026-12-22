@@ -95,6 +95,7 @@ export class ApiError extends Error {
 const API = "/api";
 const TOKEN_KEY = "claimsense_access_token";
 const REVIEWER_KEY = "claimsense_reviewer_id";
+const ROLE_KEY = "claimsense_role";
 export const SESSION_EXPIRED_EVENT = "claimsense:session-expired";
 const TERMINAL_EVENTS = new Set(["done", "error", "approval_required"]);
 const MAX_ATTEMPTS = 5;
@@ -359,15 +360,14 @@ function newState(after = ""): ConsumeState {
 
 // ----------------------------- endpoints -----------------------------
 
+export type AppRole = "reviewer" | "leader" | "dev" | "admin";
+export type WorkspaceView = "claims" | "roi" | "dev" | "admin";
+
 export interface LoginResult {
   access_token: string;
   reviewer_id: string;
   organization: string;
-  role: string;
-}
-
-export interface SignUpResult {
-  reviewer_id: string;
+  role: AppRole;
 }
 
 export function getStoredToken(): string | null {
@@ -378,9 +378,17 @@ export function getStoredReviewer(): string | null {
   return localStorage.getItem(REVIEWER_KEY);
 }
 
+export function getStoredRole(): AppRole | null {
+  const role = localStorage.getItem(ROLE_KEY);
+  return role === "reviewer" || role === "leader" || role === "dev" || role === "admin"
+    ? role
+    : null;
+}
+
 export function clearSession(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REVIEWER_KEY);
+  localStorage.removeItem(ROLE_KEY);
 }
 
 export async function login(reviewerId: string, password: string): Promise<LoginResult> {
@@ -393,17 +401,8 @@ export async function login(reviewerId: string, password: string): Promise<Login
   const result = await r.json() as LoginResult;
   localStorage.setItem(TOKEN_KEY, result.access_token);
   localStorage.setItem(REVIEWER_KEY, result.reviewer_id);
+  localStorage.setItem(ROLE_KEY, result.role);
   return result;
-}
-
-export async function signUp(reviewerId: string, password: string): Promise<SignUpResult> {
-  const r = await fetch(`${API}/auth/signup`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reviewer_id: reviewerId, password }),
-  });
-  if (!r.ok) throw await readError(r);
-  return r.json() as Promise<SignUpResult>;
 }
 
 function requesterHeaders(reviewerId: string): Record<string, string> {
@@ -514,4 +513,156 @@ export async function cancelRun(
     },
   });
   if (!r.ok) throw await readError(r, true);
+}
+
+// ----------------------------- role dashboards -----------------------------
+
+export interface AdminUser {
+  reviewer_id: string;
+  organization: string;
+  role: AppRole;
+  enabled: boolean;
+  claim_ids: string[];
+  action_kinds: string[];
+  payout_limit: number;
+  updated_at: string;
+}
+
+export interface AdminUserInput {
+  reviewer_id?: string;
+  password?: string;
+  organization?: string;
+  role?: AppRole;
+  enabled?: boolean;
+  claim_ids?: string[];
+  action_kinds?: string[];
+  payout_limit?: number;
+}
+
+export interface RoiDashboard {
+  generated_at: string;
+  queue: {
+    total_open: number;
+    claimed_amount_total: number;
+    by_status: Record<string, number>;
+    oldest_open_days: number | null;
+  };
+  outcomes: {
+    total: number;
+    by_decision: Record<string, number>;
+    payout_amount_total: number;
+    last_recorded_at: string | null;
+  };
+  approvals: Record<string, number>;
+  payouts: Record<string, { count: number; amount_total: number; avg_attempts: number }>;
+  cost: {
+    assessed_runs: number;
+    total_tokens: number;
+    total_cost_usd: number;
+    avg_cost_usd: number | null;
+    avg_latency_ms: number | null;
+    unknown_usage_runs: number;
+  };
+}
+
+export interface DiagnosticsRun {
+  claim_id: string;
+  thread_id: string;
+  active: boolean;
+  event_count: number;
+  latest_event: { seq: number; event: string; payload: Record<string, unknown> } | null;
+  events_tail: { seq: number; event: string; payload: Record<string, unknown> }[];
+  proposals: Record<string, unknown>[];
+  approvals: Record<string, unknown>[];
+  outcomes: Record<string, unknown>[];
+  payouts: Record<string, unknown>[];
+}
+
+export interface ClaimDiagnostics {
+  claim: { claim_id: string; claim_version: string; status: string } | null;
+  runs: DiagnosticsRun[];
+  generated_at: string;
+}
+
+export interface RunDiagnostics extends DiagnosticsRun {
+  generated_at: string;
+}
+
+export interface StuckDiagnostics {
+  runs: {
+    claim_id: string;
+    thread_id: string;
+    last_seq: number;
+    last_event: string;
+    last_payload: Record<string, unknown>;
+    active: boolean;
+    reasons: string[];
+  }[];
+  payouts: {
+    action_id: string;
+    claim_id: string;
+    delivery_state: string;
+    attempt_count: number;
+    next_attempt_at: string | null;
+    receipt: string | null;
+  }[];
+  generated_at: string;
+}
+
+export async function listUsers(reviewerId: string): Promise<AdminUser[]> {
+  const r = await fetch(`${API}/admin/users`, { headers: requesterHeaders(reviewerId) });
+  if (!r.ok) throw await readError(r, true);
+  return r.json();
+}
+
+export async function createUser(reviewerId: string, input: AdminUserInput): Promise<AdminUser> {
+  const r = await fetch(`${API}/admin/users`, {
+    method: "POST",
+    headers: { ...requesterHeaders(reviewerId), "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!r.ok) throw await readError(r, true);
+  return r.json();
+}
+
+export async function updateUser(
+  reviewerId: string,
+  targetReviewerId: string,
+  patch: AdminUserInput,
+): Promise<AdminUser> {
+  const r = await fetch(`${API}/admin/users/${encodeURIComponent(targetReviewerId)}`, {
+    method: "PATCH",
+    headers: { ...requesterHeaders(reviewerId), "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!r.ok) throw await readError(r, true);
+  return r.json();
+}
+
+export async function getRoiDashboard(reviewerId: string): Promise<RoiDashboard> {
+  const r = await fetch(`${API}/leader/roi`, { headers: requesterHeaders(reviewerId) });
+  if (!r.ok) throw await readError(r, true);
+  return r.json();
+}
+
+export async function getClaimDiagnostics(reviewerId: string, claimId: string): Promise<ClaimDiagnostics> {
+  const r = await fetch(`${API}/dev/diagnostics/claims/${encodeURIComponent(claimId)}`, {
+    headers: requesterHeaders(reviewerId),
+  });
+  if (!r.ok) throw await readError(r, true);
+  return r.json();
+}
+
+export async function getRunDiagnostics(reviewerId: string, threadId: string): Promise<RunDiagnostics> {
+  const r = await fetch(`${API}/dev/diagnostics/runs/${encodeURIComponent(threadId)}`, {
+    headers: requesterHeaders(reviewerId),
+  });
+  if (!r.ok) throw await readError(r, true);
+  return r.json();
+}
+
+export async function getStuckDiagnostics(reviewerId: string): Promise<StuckDiagnostics> {
+  const r = await fetch(`${API}/dev/diagnostics/stuck`, { headers: requesterHeaders(reviewerId) });
+  if (!r.ok) throw await readError(r, true);
+  return r.json();
 }

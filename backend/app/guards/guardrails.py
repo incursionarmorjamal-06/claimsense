@@ -8,13 +8,13 @@ from datetime import date
 from math import isfinite
 from typing import Any
 
-from api.app.agent.rules import (
+from backend.app.agent.rules import (
     COVER_CLAUSE,
     REQUIRED_DOCS,
     baggage_delay_hours,
     prior_claim_window_start,
 )
-from api.app.contracts import GuardResult
+from backend.app.contracts import GuardResult
 
 _CLAIM_FIELDS = {
     "claim_id", "claim_version", "policy_number", "customer_id", "product",

@@ -28,14 +28,6 @@ class LoginIn(BaseModel):
         return value.strip().lower()
 
 
-class SignUpIn(LoginIn):
-    reviewer_id: str = Field(min_length=3, max_length=128, pattern=r"^[a-z0-9._-]+$")
-
-
-class SignUpOut(BaseModel):
-    reviewer_id: str
-
-
 class LoginOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -53,6 +45,26 @@ class AuthReviewer:
     claim_ids: frozenset[str]
     action_kinds: frozenset[str]
     payout_limit: int
+
+
+APP_ROLES = frozenset({"reviewer", "leader", "dev", "admin"})
+ADMIN_ROLE = "admin"
+
+
+def can_manage_users(role: str) -> bool:
+    return role == ADMIN_ROLE
+
+
+def can_access_claims(role: str) -> bool:
+    return role in {"reviewer", ADMIN_ROLE}
+
+
+def can_view_roi(role: str) -> bool:
+    return role in {"leader", ADMIN_ROLE}
+
+
+def can_debug_runs(role: str) -> bool:
+    return role in {"dev", ADMIN_ROLE}
 
 
 def hash_password(password: str) -> str:
@@ -116,9 +128,9 @@ async def ensure_bootstrap_reviewer() -> None:
     if len(password) < 8:
         raise RuntimeError("AUTH_BOOTSTRAP_PASSWORD must contain at least 8 characters")
     role = os.environ.get("AUTH_BOOTSTRAP_ROLE", "reviewer").strip().lower()
-    if role not in {"reviewer", "admin"}:
-        raise RuntimeError("AUTH_BOOTSTRAP_ROLE must be reviewer or admin")
-    if role == "admin" and os.environ.get("AUTH_DEFAULT_ADMIN_ENABLED", "false").lower() != "true":
+    if role not in APP_ROLES:
+        raise RuntimeError("AUTH_BOOTSTRAP_ROLE must be reviewer, leader, dev, or admin")
+    if role == ADMIN_ROLE and os.environ.get("AUTH_DEFAULT_ADMIN_ENABLED", "false").lower() != "true":
         raise RuntimeError("AUTH_DEFAULT_ADMIN_ENABLED must be true to provision a bootstrap admin")
     organization = os.environ.get("AUTH_BOOTSTRAP_ORGANIZATION", "Aster")
     claim_ids = [value.strip() for value in os.environ.get("AUTH_BOOTSTRAP_CLAIM_IDS", "").split(",") if value.strip()]
@@ -196,34 +208,16 @@ async def get_current_reviewer(request: Request) -> AuthReviewer:
         for value in os.environ.get("SIMULATED_CLAIM_IDS", "").split(",")
         if value.strip()
     )
-    return AuthReviewer(reviewer_id, "Aster", "reviewer", True,
+    role = os.environ.get("SIMULATED_REVIEWER_ROLE", "reviewer").strip().lower()
+    if role not in APP_ROLES:
+        role = "reviewer"
+    return AuthReviewer(reviewer_id, "Aster", role, True,
                         claim_ids,
                         frozenset({"record_decision"}),
                         int(os.environ.get("SIMULATED_PAYOUT_LIMIT", "500000")))
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-
-@router.post("/signup", response_model=SignUpOut, status_code=201)
-async def signup(body: SignUpIn) -> SignUpOut:
-    if os.environ.get("AUTH_SIGNUP_ENABLED", "false").lower() != "true":
-        raise HTTPException(403, "sign-up is disabled")
-    if not jwt_secret():
-        raise HTTPException(503, "production authentication is not configured")
-
-    organization = os.environ.get("AUTH_SIGNUP_ORGANIZATION", "Aster")
-    async with await _journal() as db:
-        result = await db.execute(
-            """INSERT INTO reviewers
-               (reviewer_id,password_hash,organization,role,enabled,claim_ids,action_kinds,payout_limit)
-               VALUES (%s,%s,%s,'reviewer',true,ARRAY[]::text[],ARRAY[]::text[],0)
-               ON CONFLICT (reviewer_id) DO NOTHING""",
-            (body.reviewer_id, hash_password(body.password), organization),
-        )
-        if result.rowcount == 0:
-            raise HTTPException(409, "reviewer ID is already registered")
-    return SignUpOut(reviewer_id=body.reviewer_id)
 
 
 @router.post("/login", response_model=LoginOut)

@@ -6,9 +6,9 @@ from typing import Any
 import pytest
 from starlette.requests import Request
 
-from api.app import observability
-from api.app.auth import AuthReviewer
-from api.app.routes import triage
+from backend.app import observability
+from backend.app.auth import AuthReviewer
+from backend.app.routes import triage
 
 
 class FakeObservation:

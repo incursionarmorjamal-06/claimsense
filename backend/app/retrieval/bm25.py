@@ -10,8 +10,8 @@ import os
 import re
 from functools import lru_cache
 
-from api.app.contracts import ClauseHit
-from api.app.retrieval.clauses import Clause, load_clauses
+from backend.app.contracts import ClauseHit
+from backend.app.retrieval.clauses import Clause, load_clauses
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 

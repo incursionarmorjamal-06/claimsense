@@ -18,12 +18,12 @@ from pydantic import BaseModel
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from api.app.agent.rules import count_recent_claims
-from api.app.approval.postgres import PostgresApprovalBackend
-from api.app.approval.service import CommitReceipt as LedgerReceipt
-from api.app.approval.service import ReviewError
-from api.app.guards.guardrails import screen_claimant_text
-from api.app.persistence.runtime import production_mode, verify_runtime_dsn
+from backend.app.agent.rules import count_recent_claims
+from backend.app.approval.postgres import PostgresApprovalBackend
+from backend.app.approval.service import CommitReceipt as LedgerReceipt
+from backend.app.approval.service import ReviewError
+from backend.app.guards.guardrails import screen_claimant_text
+from backend.app.persistence.runtime import production_mode, verify_runtime_dsn
 from mcp_server.dispatch import DeliveryState, Dispatcher
 from mcp_server.outbox import PostgresOutbox
 from mcp_server.simulator import PayoutSimulator
