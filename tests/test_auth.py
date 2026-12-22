@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from starlette.requests import Request
 
+from api.app import auth
 from api.app.auth import AuthReviewer, hash_password, make_token, verify_password
 from api.app.routes import triage
 
@@ -41,6 +42,14 @@ def test_jwt_contains_reviewer_scope_and_expires(monkeypatch):
     assert payload["claim_ids"] == ["CLM-1"]
     assert payload["action_kinds"] == ["record_decision"]
     assert payload["exp"] - payload["iat"] == 60
+
+
+def test_jwt_defaults_to_five_minute_lifetime(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "x" * 48)
+    monkeypatch.delenv("JWT_TTL_SECONDS", raising=False)
+    token = make_token(reviewer())
+    payload = jwt.decode(token, "x" * 48, algorithms=["HS256"])
+    assert payload["exp"] - payload["iat"] == 300
 
 
 def test_short_jwt_secret_is_rejected(monkeypatch):
@@ -110,3 +119,116 @@ def test_empty_claim_scope_lists_nothing_and_denies_claim_and_triage_routes(monk
     assert evaluation.status_code == 404
     assert scoped_evaluation.status_code == 403
     assert calls == [("list_open_claims", None)]
+
+
+class FakeAuthConnection:
+    def __init__(self, rowcount: int = 1):
+        self.rowcount = rowcount
+        self.query = ""
+        self.params = ()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, _type, _value, _traceback):
+        return False
+
+    async def execute(self, query, params=()):
+        self.query = query
+        self.params = params
+        return self
+
+
+def auth_client(app: FastAPI, path: str, payload: dict):
+    async def request():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            return await client.post(path, json=payload)
+
+    return asyncio.run(request())
+
+
+def test_signup_stores_only_password_hash_and_grants_no_claim_access(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "x" * 48)
+    monkeypatch.setenv("AUTH_SIGNUP_ENABLED", "true")
+    connection = FakeAuthConnection()
+
+    async def journal():
+        return connection
+
+    monkeypatch.setattr(auth, "_journal", journal)
+    app = FastAPI()
+    app.include_router(auth.router)
+    response = auth_client(app, "/auth/signup", {
+        "reviewer_id": "new.reviewer",
+        "password": "correct-password",
+    })
+
+    assert response.status_code == 201
+    assert response.json() == {"reviewer_id": "new.reviewer"}
+    assert connection.params[0] == "new.reviewer"
+    assert verify_password("correct-password", connection.params[1])
+    assert connection.params[1] != "correct-password"
+    assert "'reviewer'" in connection.query
+    assert connection.query.count("ARRAY[]::text[]") == 2
+
+
+def test_signup_is_disabled_unless_explicitly_enabled(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "x" * 48)
+    monkeypatch.delenv("AUTH_SIGNUP_ENABLED", raising=False)
+
+    async def fail_if_called():
+        raise AssertionError("disabled sign-up must not access the database")
+
+    monkeypatch.setattr(auth, "_journal", fail_if_called)
+    app = FastAPI()
+    app.include_router(auth.router)
+    response = auth_client(app, "/auth/signup", {
+        "reviewer_id": "new.reviewer",
+        "password": "correct-password",
+    })
+
+    assert response.status_code == 403
+
+
+def test_signup_rejects_duplicate_reviewer_ids(monkeypatch):
+    monkeypatch.setenv("JWT_SECRET", "x" * 48)
+    monkeypatch.setenv("AUTH_SIGNUP_ENABLED", "true")
+    connection = FakeAuthConnection(rowcount=0)
+
+    async def journal():
+        return connection
+
+    monkeypatch.setattr(auth, "_journal", journal)
+    app = FastAPI()
+    app.include_router(auth.router)
+    response = auth_client(app, "/auth/signup", {
+        "reviewer_id": "existing.reviewer",
+        "password": "correct-password",
+    })
+
+    assert response.status_code == 409
+
+
+def test_bootstrap_admin_requires_explicit_local_enablement(monkeypatch):
+    monkeypatch.setenv("AUTH_BOOTSTRAP_REVIEWER_ID", "admin")
+    monkeypatch.setenv("AUTH_BOOTSTRAP_ROLE", "admin")
+    monkeypatch.setenv("AUTH_BOOTSTRAP_PASSWORD", "admin123")
+    monkeypatch.delenv("AUTH_DEFAULT_ADMIN_ENABLED", raising=False)
+
+    with pytest.raises(RuntimeError, match="AUTH_DEFAULT_ADMIN_ENABLED"):
+        asyncio.run(auth.ensure_bootstrap_reviewer())
+
+    monkeypatch.setenv("AUTH_DEFAULT_ADMIN_ENABLED", "true")
+    connection = FakeAuthConnection()
+
+    async def journal():
+        return connection
+
+    monkeypatch.setattr(auth, "_journal", journal)
+    asyncio.run(auth.ensure_bootstrap_reviewer())
+
+    assert connection.params[0] == "admin"
+    assert verify_password("admin123", connection.params[1])
+    assert connection.params[3] == "admin"

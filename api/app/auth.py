@@ -13,12 +13,27 @@ from dataclasses import dataclass
 import jwt
 from fastapi import APIRouter, HTTPException, Request
 from psycopg import AsyncConnection
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class LoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     reviewer_id: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=8, max_length=256)
+
+    @field_validator("reviewer_id")
+    @classmethod
+    def normalize_reviewer_id(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class SignUpIn(LoginIn):
+    reviewer_id: str = Field(min_length=3, max_length=128, pattern=r"^[a-z0-9._-]+$")
+
+
+class SignUpOut(BaseModel):
+    reviewer_id: str
 
 
 class LoginOut(BaseModel):
@@ -76,7 +91,7 @@ def make_token(reviewer: AuthReviewer) -> str:
     if not secret:
         raise HTTPException(503, "production authentication is not configured")
     now = int(time.time())
-    ttl = int(os.environ.get("JWT_TTL_SECONDS", "28800"))
+    ttl = int(os.environ.get("JWT_TTL_SECONDS", "300"))
     return jwt.encode({
         "sub": reviewer.reviewer_id,
         "org": reviewer.organization,
@@ -94,19 +109,24 @@ async def _journal() -> AsyncConnection:
 
 
 async def ensure_bootstrap_reviewer() -> None:
-    reviewer_id = os.environ.get("AUTH_BOOTSTRAP_REVIEWER_ID", "")
+    reviewer_id = os.environ.get("AUTH_BOOTSTRAP_REVIEWER_ID", "").strip().lower()
     password = os.environ.get("AUTH_BOOTSTRAP_PASSWORD", "")
     if not reviewer_id or not password:
         return
     if len(password) < 8:
         raise RuntimeError("AUTH_BOOTSTRAP_PASSWORD must contain at least 8 characters")
+    role = os.environ.get("AUTH_BOOTSTRAP_ROLE", "reviewer").strip().lower()
+    if role not in {"reviewer", "admin"}:
+        raise RuntimeError("AUTH_BOOTSTRAP_ROLE must be reviewer or admin")
+    if role == "admin" and os.environ.get("AUTH_DEFAULT_ADMIN_ENABLED", "false").lower() != "true":
+        raise RuntimeError("AUTH_DEFAULT_ADMIN_ENABLED must be true to provision a bootstrap admin")
     organization = os.environ.get("AUTH_BOOTSTRAP_ORGANIZATION", "Aster")
     claim_ids = [value.strip() for value in os.environ.get("AUTH_BOOTSTRAP_CLAIM_IDS", "").split(",") if value.strip()]
     async with await _journal() as db:
         await db.execute(
             """INSERT INTO reviewers
                (reviewer_id,password_hash,organization,role,enabled,claim_ids,action_kinds,payout_limit)
-               VALUES (%s,%s,%s,'reviewer',true,%s,
+               VALUES (%s,%s,%s,%s,true,%s,
                        ARRAY['record_decision']::text[],%s)
                ON CONFLICT (reviewer_id) DO UPDATE SET
                    password_hash=EXCLUDED.password_hash,
@@ -116,7 +136,7 @@ async def ensure_bootstrap_reviewer() -> None:
                    action_kinds=EXCLUDED.action_kinds,
                    payout_limit=EXCLUDED.payout_limit,
                    updated_at=now()""",
-            (reviewer_id, hash_password(password), organization, claim_ids,
+            (reviewer_id, hash_password(password), organization, role, claim_ids,
              int(os.environ.get("AUTH_BOOTSTRAP_PAYOUT_LIMIT", "500000"))),
         )
 
@@ -183,6 +203,27 @@ async def get_current_reviewer(request: Request) -> AuthReviewer:
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.post("/signup", response_model=SignUpOut, status_code=201)
+async def signup(body: SignUpIn) -> SignUpOut:
+    if os.environ.get("AUTH_SIGNUP_ENABLED", "false").lower() != "true":
+        raise HTTPException(403, "sign-up is disabled")
+    if not jwt_secret():
+        raise HTTPException(503, "production authentication is not configured")
+
+    organization = os.environ.get("AUTH_SIGNUP_ORGANIZATION", "Aster")
+    async with await _journal() as db:
+        result = await db.execute(
+            """INSERT INTO reviewers
+               (reviewer_id,password_hash,organization,role,enabled,claim_ids,action_kinds,payout_limit)
+               VALUES (%s,%s,%s,'reviewer',true,ARRAY[]::text[],ARRAY[]::text[],0)
+               ON CONFLICT (reviewer_id) DO NOTHING""",
+            (body.reviewer_id, hash_password(body.password), organization),
+        )
+        if result.rowcount == 0:
+            raise HTTPException(409, "reviewer ID is already registered")
+    return SignUpOut(reviewer_id=body.reviewer_id)
 
 
 @router.post("/login", response_model=LoginOut)

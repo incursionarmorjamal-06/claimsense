@@ -8,9 +8,13 @@ import {
   triageResultData,
 } from "./fakeServer";
 
-const claim2Summary = { ...claimSummary, claim_id: "C2" };
+const claim2Summary = {
+  ...claimSummary, claim_id: "C2", product: "HEALTH",
+  claim_type: "medical_expense", status: "awaiting_approval",
+};
 const claim2Detail = {
-  ...claimDetail, claim_id: "C2", policy_number: "POL-2",
+  ...claimDetail, claim_id: "C2", product: "HEALTH", claim_type: "medical_expense",
+  policy_number: "POL-2", status: "awaiting_approval",
   claimant_statement: "Second claim statement.",
 };
 
@@ -45,6 +49,117 @@ describe("App", () => {
     vi.restoreAllMocks();
     localStorage.setItem("claimsense_access_token", "test-token");
     localStorage.setItem("claimsense_reviewer_id", "reviewer-1");
+  });
+
+  it("signs a reviewer in through the JWT API and opens the claims workspace", async () => {
+    localStorage.clear();
+    const { calls } = mockFetch(baseRoutes((url, init) => {
+      if (url === "/api/auth/login" && init?.method === "POST") {
+        return jsonResponse({
+          access_token: "fresh-token",
+          reviewer_id: "reviewer-2",
+          organization: "Aster",
+          role: "reviewer",
+        });
+      }
+      return undefined;
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.queryByText(/Choose a demo role/i)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Reviewer ID"), "reviewer-2");
+    await user.type(screen.getByLabelText("Password"), "correct-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("heading", { name: "Claims workspace" })).toBeInTheDocument();
+    const loginCall = calls.find((call) => call.url === "/api/auth/login");
+    expect(loginCall?.method).toBe("POST");
+    expect(JSON.parse(loginCall?.body ?? "{}")).toEqual({
+      reviewer_id: "reviewer-2",
+      password: "correct-password",
+    });
+    await waitFor(() => {
+      const claimsCall = calls.find((call) => call.url === "/api/claims");
+      expect(claimsCall?.headers.Authorization).toBe("Bearer fresh-token");
+    });
+
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(localStorage.getItem("claimsense_access_token")).toBeNull();
+  });
+
+  it("shows a sign-in error without opening the workspace", async () => {
+    localStorage.clear();
+    mockFetch(baseRoutes((url) => url === "/api/auth/login"
+      ? jsonResponse({ message: "invalid credentials" }, 401)
+      : undefined));
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByLabelText("Reviewer ID"), "reviewer-2");
+    await user.type(screen.getByLabelText("Password"), "wrong-password");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("invalid credentials");
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Claims workspace" })).not.toBeInTheDocument();
+    expect(localStorage.getItem("claimsense_access_token")).toBeNull();
+  });
+
+  it("creates an account without signing in or storing the password", async () => {
+    localStorage.clear();
+    const { calls } = mockFetch(baseRoutes((url, init) =>
+      url === "/api/auth/signup" && init?.method === "POST"
+        ? jsonResponse({ reviewer_id: "new.reviewer" }, 201)
+        : undefined));
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: /Create an account/ }));
+    await user.type(screen.getByLabelText("Reviewer ID"), "new.reviewer");
+    await user.type(screen.getByLabelText("Password"), "correct-password");
+    await user.type(screen.getByLabelText("Confirm password"), "correct-password");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(await screen.findByText(/Account created\. Sign in with your credentials/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(localStorage.getItem("claimsense_access_token")).toBeNull();
+    const signupCall = calls.find((call) => call.url === "/api/auth/signup");
+    expect(JSON.parse(signupCall?.body ?? "{}")).toEqual({
+      reviewer_id: "new.reviewer",
+      password: "correct-password",
+    });
+    expect(screen.getByLabelText("Password")).toHaveValue("");
+  });
+
+  it("rejects mismatched sign-up passwords without sending credentials", async () => {
+    localStorage.clear();
+    const { calls } = mockFetch(baseRoutes());
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: /Create an account/ }));
+    await user.type(screen.getByLabelText("Reviewer ID"), "new.reviewer");
+    await user.type(screen.getByLabelText("Password"), "correct-password");
+    await user.type(screen.getByLabelText("Confirm password"), "different-password");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Passwords do not match.");
+    expect(calls.some((call) => call.url === "/api/auth/signup")).toBe(false);
+  });
+
+  it("clears an expired JWT session and returns to sign in", async () => {
+    mockFetch(baseRoutes((url) => url === "/api/claims"
+      ? jsonResponse({ message: "invalid or expired access token" }, 401)
+      : undefined));
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Your session expired. Sign in again.");
+    expect(localStorage.getItem("claimsense_access_token")).toBeNull();
+    expect(localStorage.getItem("claimsense_reviewer_id")).toBeNull();
   });
 
   it("runs the approval journey and shows the simulated payout receipt", async () => {
@@ -89,6 +204,48 @@ describe("App", () => {
     expect(screen.getByText(/Usage: 120 tokens/)).toBeInTheDocument();
     expect(screen.getByText(/receipt simulated-receipt-1/)).toBeInTheDocument();
     expect(screen.queryByText("Approval required")).not.toBeInTheDocument();
+  });
+
+  it("filters the live queue by claim status and searchable claim fields", async () => {
+    mockFetch(baseRoutes());
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: /C1/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /C2/ })).toBeInTheDocument();
+
+    const statusFilter = screen.getByLabelText("Filter by status");
+    await user.selectOptions(statusFilter, "awaiting_approval");
+    expect(screen.getByRole("button", { name: /C2/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /C1/ })).not.toBeInTheDocument();
+
+    await user.selectOptions(statusFilter, "all");
+    await user.type(screen.getByRole("searchbox", { name: "Search claims" }), "baggage_delay");
+    expect(screen.getByRole("button", { name: /C1/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /C2/ })).not.toBeInTheDocument();
+  });
+
+  it("shows a queue load error and retries the request", async () => {
+    let attempts = 0;
+    const route = baseRoutes();
+    const { calls } = mockFetch((url, init) => {
+      if (url === "/api/claims") {
+        attempts += 1;
+        return attempts === 1
+          ? jsonResponse({ message: "queue unavailable" }, 503)
+          : jsonResponse([claimSummary, claim2Summary]);
+      }
+      return route(url, init);
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("queue unavailable");
+    expect(screen.getByText("Queue unavailable")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry loading claims" }));
+
+    expect(await screen.findByRole("button", { name: /C1/ })).toBeInTheDocument();
+    expect(calls.filter((call) => call.url === "/api/claims")).toHaveLength(2);
   });
 
   it("sends only one approval request on double-click", async () => {

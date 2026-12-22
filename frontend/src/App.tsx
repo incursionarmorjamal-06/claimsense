@@ -3,7 +3,8 @@ import type { FormEvent } from "react";
 import type { ClaimDetail, ClaimSummary, ReplaySnapshot, StreamEvent, TriageResult } from "./api";
 import {
   ApiError, cancelRun, clearSession, getClaim, getPayoutStatus, getStoredReviewer, getStoredToken,
-  login as apiLogin, listClaims, startTriage, streamClaimEvents, submitApproval,
+  login as apiLogin, listClaims, SESSION_EXPIRED_EVENT, signUp as apiSignUp,
+  startTriage, streamClaimEvents, submitApproval,
 } from "./api";
 
 type Phase = "loading" | "idle" | "running" | "cancelling" | "awaiting_approval" | "submitting" | "done" | "error";
@@ -43,6 +44,11 @@ function usageLine(r: { tokens?: number | null; cost_usd?: number | null; usage_
 
 export default function App() {
   const [claims, setClaims] = useState<ClaimSummary[]>([]);
+  const [queueLoading, setQueueLoading] = useState(true);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [queueAttempt, setQueueAttempt] = useState(0);
+  const [queueQuery, setQueueQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [selected, setSelected] = useState<ClaimDetail | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [log, setLog] = useState<LogLine[]>([]);
@@ -57,6 +63,11 @@ export default function App() {
   const [reviewerId, setReviewerId] = useState<string | null>(getStoredReviewer());
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [signupNotice, setSignupNotice] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const runRef = useRef<RunRef>({ claimId: "", threadId: null, runId: null, cursor: "", cancellation: null });
@@ -66,12 +77,32 @@ export default function App() {
   const submitLock = useRef(false);
 
   useEffect(() => {
-    if (reviewerId && getStoredToken()) {
-      listClaims(reviewerId).then(setClaims).catch((e) => setError(String(e)));
+    let active = true;
+    if (!reviewerId || !getStoredToken()) {
+      setClaims([]);
+      setQueueError(null);
+      setQueueLoading(false);
+      return () => { active = false; };
     }
-  }, [reviewerId]);
 
-  const payoutActionId = result?.action_id;
+    setQueueLoading(true);
+    setQueueError(null);
+    listClaims(reviewerId)
+      .then((items) => {
+        if (!active) return;
+        setClaims(items);
+        setQueueError(null);
+      })
+      .catch((e) => {
+        if (active) setQueueError(String(e));
+      })
+      .finally(() => {
+        if (active) setQueueLoading(false);
+      });
+    return () => { active = false; };
+  }, [queueAttempt, reviewerId]);
+
+  const payoutActionId = result?.status === "recorded" ? result.action_id : null;
   const payoutClaimId = result?.claim_id;
   useEffect(() => {
     setPayoutReceipt(null);
@@ -112,6 +143,27 @@ export default function App() {
     setNote("");
     setEditAmount("");
   }, []);
+
+  useEffect(() => {
+    const onSessionExpired = () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      genRef.current += 1;
+      runRef.current = { claimId: "", threadId: null, runId: null, cursor: "", cancellation: null };
+      clearSession();
+      setReviewerId(null);
+      setClaims([]);
+      setQueueError(null);
+      setQueueLoading(false);
+      setSelected(null);
+      setError(null);
+      setAuthNotice("Your session expired. Sign in again.");
+      setPhase("idle");
+      resetRun();
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onSessionExpired);
+  }, [resetRun]);
 
   const sendQueuedCancellation = useCallback((run: RunRef) => {
     const cancellation = run.cancellation;
@@ -425,191 +477,556 @@ export default function App() {
   };
 
   const busy = phase === "running" || phase === "cancelling" || phase === "submitting";
-  const ageDays = (d: string) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
+  const statusOptions = [...new Set(claims.map((claim) => claim.status).filter(Boolean))].sort();
+  const normalizedQuery = queueQuery.trim().toLocaleLowerCase();
+  const visibleClaims = claims.filter((claim) => {
+    const matchesQuery = [claim.claim_id, claim.product, claim.claim_type, claim.status]
+      .some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
+    return matchesQuery && (statusFilter === "all" || claim.status === statusFilter);
+  });
+  const ageDays = (d: string) => {
+    const timestamp = new Date(d).getTime();
+    return Number.isFinite(timestamp)
+      ? Math.max(0, Math.floor((Date.now() - timestamp) / 86400000))
+      : null;
+  };
+  const formatStatus = (value: string) =>
+    value.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  const statusClass = (value: string) =>
+    value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-  const signIn = async (event: FormEvent) => {
+  const signIn = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (authBusy) return;
     setError(null);
+    setAuthNotice(null);
+    setSignupNotice(null);
+    setAuthBusy(true);
     try {
-      const result = await apiLogin(loginId, password);
+      const result = await apiLogin(loginId.trim(), password);
       setReviewerId(result.reviewer_id);
       setPassword("");
+      setConfirmPassword("");
       announce("Signed in.");
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAuthBusy(false);
     }
   };
 
+  const createAccount = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (authBusy) return;
+    setError(null);
+    setSignupNotice(null);
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setAuthBusy(true);
+    try {
+      const result = await apiSignUp(loginId.trim(), password);
+      setLoginId(result.reviewer_id);
+      setPassword("");
+      setConfirmPassword("");
+      setAuthMode("login");
+      setSignupNotice(
+        "Account created. Sign in with your credentials. Claim access must be assigned separately.",
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const switchAuthMode = () => {
+    setAuthMode((mode) => mode === "login" ? "signup" : "login");
+    setError(null);
+    setAuthNotice(null);
+    setSignupNotice(null);
+    setPassword("");
+    setConfirmPassword("");
+  };
+
   const signOut = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    genRef.current += 1;
+    runRef.current = { claimId: "", threadId: null, runId: null, cursor: "", cancellation: null };
     clearSession();
     setReviewerId(null);
     setClaims([]);
+    setQueueError(null);
+    setQueueLoading(false);
     setSelected(null);
+    setError(null);
+    setLoginId("");
+    setPassword("");
+    setConfirmPassword("");
+    setAuthMode("login");
+    setAuthNotice(null);
+    setSignupNotice(null);
+    setPhase("idle");
     resetRun();
   };
 
   if (!reviewerId || !getStoredToken()) {
     return (
-      <main className="detail">
-        <section className="statement">
-          <h1>ClaimSense</h1>
-          <h2>Reviewer sign in</h2>
-          {error && <p className="error" role="alert">{error}</p>}
-          <form onSubmit={signIn}>
-            <label>Reviewer ID
-              <input value={loginId} onChange={(e) => setLoginId(e.target.value)} autoComplete="username" />
-            </label>
-            <label>Password
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
-            </label>
-            <button type="submit">Sign in</button>
-          </form>
+      <main className="signin-shell">
+        <section className="signin-visual" aria-label="ClaimSense claims operations">
+          <div className="signin-brand">
+            <span className="brand-mark" aria-hidden="true">C</span>
+            <div className="brand-copy">
+              <strong>ClaimSense</strong>
+              <span>Claims operations</span>
+            </div>
+          </div>
+
+          <div className="signin-story">
+            <p className="signin-kicker">Aster General Insurance</p>
+            <h1>Claims operations.</h1>
+            <p className="signin-lede">
+              Follow each claim from intake through evidence review to a carefully reviewed decision.
+            </p>
+            <ol className="signin-steps" aria-label="Claims workflow">
+              <li>Intake</li>
+              <li>Review</li>
+              <li>Delivery</li>
+            </ol>
+          </div>
+
+          <p className="signin-footnote">Claims handler workspace · Authorized reviewer access</p>
+        </section>
+
+        <section className="signin-panel" aria-labelledby="signin-title">
+          <div className="signin-card">
+            <p className="signin-panel-kicker">Reviewer workspace</p>
+            <h2 id="signin-title">{authMode === "login" ? "Sign in" : "Create account"}</h2>
+            <p className="signin-description">
+              {authMode === "login"
+                ? "Use your reviewer credentials to access your claims queue."
+                : "Create a reviewer account. Claim access is assigned separately."}
+            </p>
+
+            {authNotice && <p className="signin-notice" role="status">{authNotice}</p>}
+            {signupNotice && <p className="signin-notice" role="status">{signupNotice}</p>}
+            {error && <p className="signin-error" role="alert">{error}</p>}
+
+            <form className="signin-form" onSubmit={authMode === "login" ? signIn : createAccount}>
+              <div className="signin-field">
+                <label htmlFor="reviewer-id">Reviewer ID</label>
+                <input
+                  id="reviewer-id"
+                  name="reviewerId"
+                  value={loginId}
+                  onChange={(e) => setLoginId(e.target.value)}
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  minLength={authMode === "signup" ? 3 : undefined}
+                  maxLength={128}
+                  pattern={authMode === "signup" ? "[A-Za-z0-9._-]+" : undefined}
+                  required
+                />
+              </div>
+              <div className="signin-field">
+                <label htmlFor="reviewer-password">Password</label>
+                <input
+                  id="reviewer-password"
+                  name="password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                  minLength={8}
+                  required
+                />
+              </div>
+              {authMode === "signup" && (
+                <div className="signin-field">
+                  <label htmlFor="reviewer-password-confirm">Confirm password</label>
+                  <input
+                    id="reviewer-password-confirm"
+                    name="confirmPassword"
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                    minLength={8}
+                    required
+                  />
+                </div>
+              )}
+              <button className="signin-submit" type="submit" disabled={authBusy}>
+                {authBusy
+                  ? authMode === "login" ? "Signing you in…" : "Creating account…"
+                  : authMode === "login" ? "Sign in" : "Create account"}
+              </button>
+              <p className="signin-access-note" aria-live="polite">
+                {authBusy
+                  ? authMode === "login" ? "Checking your credentials." : "Creating your account."
+                  : "New accounts have no claim access until it is assigned."}
+              </p>
+            </form>
+            <button className="signin-mode-switch" type="button" onClick={switchAuthMode} disabled={authBusy}>
+              {authMode === "login" ? "New here? Create an account" : "Already registered? Sign in"}
+            </button>
+          </div>
         </section>
       </main>
     );
   }
 
   return (
-    <div className="layout">
+    <div className="app-shell">
       <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
-      <aside className="queue">
-        <h1>ClaimSense</h1>
-        <p className="sub">Aster General Insurance — triage copilot</p>
-        <p className="sub">Reviewer: {reviewerId}</p>
-        <button type="button" className="ghost" onClick={signOut}>Sign out</button>
-        <ul className="claim-list">
-          {claims.map((c) => (
-            <li key={c.claim_id}>
-              <button type="button"
-                className={`claim-row ${selected?.claim_id === c.claim_id ? "active" : ""}`}
-                aria-current={selected?.claim_id === c.claim_id ? "true" : undefined}
-                disabled={phase === "cancelling" && !runRef.current.cancellation?.response}
-                onClick={() => openClaim(c.claim_id)}>
-                <div className="row-top">
-                  <strong>{c.claim_id}</strong>
-                  <span className="badge">{c.product}</span>
-                </div>
-                <div className="row-sub">{c.claim_type} · {inr(c.claimed_amount)} · {ageDays(c.incident_date)}d ago</div>
-              </button>
-            </li>
-          ))}
-        </ul>
+      <aside className="sidebar">
+        <div className="brand-lockup">
+          <span className="brand-mark" aria-hidden="true">C</span>
+          <div className="brand-copy">
+            <strong>ClaimSense</strong>
+            <span>Claims operations</span>
+          </div>
+        </div>
+        <div className="sidebar-section">
+          <p className="sidebar-label">Workspace</p>
+          <nav aria-label="Workspace navigation">
+            <a className="nav-item" href="#claims-workspace" aria-current="page">
+              <span className="nav-icon" aria-hidden="true">▦</span>
+              <span>Claims</span>
+              <span className="nav-count">{claims.length}</span>
+            </a>
+          </nav>
+        </div>
+        <div className="sidebar-footer">
+          <span className="reviewer-avatar" aria-hidden="true">{reviewerId.slice(0, 1).toUpperCase()}</span>
+          <div className="reviewer-details">
+            <span>Signed in as</span>
+            <strong>{reviewerId}</strong>
+          </div>
+        </div>
       </aside>
 
-      <main className="detail">
-        {phase === "loading" && <p className="muted">Loading claim…</p>}
-        {!selected && phase === "idle" && <p className="muted">Select a claim from the queue.</p>}
-        {error && <p className="error" role="alert">{error}</p>}
-        {selected && (
-          <>
-            <header>
-              <h2>{selected.claim_id} <span className="badge">{selected.product} / {selected.claim_type}</span></h2>
-              <p className="muted">{selected.policy_number} · incident {selected.incident_date} · reported {selected.reported_date}</p>
-            </header>
+      <div className="app-main">
+        <header className="topbar">
+          <div className="breadcrumbs">
+            <span>Aster General Insurance</span>
+            <span aria-hidden="true">/</span>
+            <strong>Claims operations</strong>
+          </div>
+          <div className="topbar-actions">
+            <span className="topbar-context">Handler workspace</span>
+            <button type="button" className="signout-button" onClick={signOut}>Sign out</button>
+          </div>
+        </header>
 
-            <section className="statement">
-              <h3>Claimant statement (PII-redacted)</h3>
-              <p>{selected.claimant_statement}</p>
-              <p className="muted">docs: {selected.documents_received.join(", ") || "none"}</p>
+        <main className="page-content" id="claims-workspace">
+          <header className="page-heading">
+            <div>
+              <p className="eyebrow">Claims operations</p>
+              <h1>Claims workspace</h1>
+              <p className="page-subtitle">Review claim evidence, triage recommendations, and proposed decisions.</p>
+            </div>
+            <div className="queue-summary" aria-label={`${claims.length} claims in queue`}>
+              <span>Claims in queue</span>
+              <strong>{claims.length}</strong>
+            </div>
+          </header>
+
+          <div className="workspace-grid">
+            <section className="queue-panel" aria-labelledby="queue-title">
+              <div className="panel-heading">
+                <div>
+                  <h2 id="queue-title">Claims queue</h2>
+                  <p>Select a claim to open its review workspace.</p>
+                </div>
+                <span className="queue-count">{visibleClaims.length} shown</span>
+              </div>
+
+              <div className="queue-controls">
+                <label htmlFor="claim-search">Search claims</label>
+                <input
+                  id="claim-search"
+                  type="search"
+                  value={queueQuery}
+                  onChange={(e) => setQueueQuery(e.target.value)}
+                  placeholder="ID, product, or status"
+                />
+                <label htmlFor="claim-status">Filter by status</label>
+                <select id="claim-status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                  <option value="all">All statuses</option>
+                  {statusOptions.map((status) => (
+                    <option key={status} value={status}>{formatStatus(status)}</option>
+                  ))}
+                </select>
+              </div>
+
+              {queueError && (
+                <div className="queue-error" role="alert">
+                  <strong>Claims could not be loaded</strong>
+                  <p>{queueError}</p>
+                  <button type="button" className="button button-secondary" onClick={() => setQueueAttempt((attempt) => attempt + 1)}>
+                    Retry loading claims
+                  </button>
+                </div>
+              )}
+              {queueLoading && <p className="queue-message" role="status">Loading claims…</p>}
+              {!queueLoading && !queueError && claims.length === 0 && (
+                <p className="queue-message">There are no claims available in this workspace.</p>
+              )}
+              {!queueLoading && !queueError && claims.length > 0 && visibleClaims.length === 0 && (
+                <p className="queue-message">No claims match these search and filter settings.</p>
+              )}
+
+              <ul className="claim-list">
+                {!queueLoading && !queueError && visibleClaims.map((claim) => {
+                  const age = ageDays(claim.incident_date);
+                  return (
+                    <li key={claim.claim_id}>
+                      <button
+                        type="button"
+                        className={`claim-row ${selected?.claim_id === claim.claim_id ? "active" : ""}`}
+                        aria-current={selected?.claim_id === claim.claim_id ? "true" : undefined}
+                        disabled={phase === "cancelling" && !runRef.current.cancellation?.response}
+                        onClick={() => openClaim(claim.claim_id)}
+                      >
+                        <span className="claim-row-heading">
+                          <strong>{claim.claim_id}</strong>
+                          <span className={`status-pill status-${statusClass(claim.status)}`}>{formatStatus(claim.status)}</span>
+                        </span>
+                        <span className="claim-row-type">{claim.product} · {formatStatus(claim.claim_type)}</span>
+                        <span className="claim-row-meta">
+                          {inr(claim.claimed_amount)}
+                          {age != null && ` · Incident ${age}d ago`}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             </section>
 
-            <div className="actions">
-              <button type="button" onClick={runTriage}
-                disabled={busy || phase === "awaiting_approval"}>
-                {phase === "running" || phase === "cancelling" ? "Triaging…" : "Start triage"}
-              </button>
-              {(phase === "running" || phase === "cancelling") && (
-                <button type="button" className="ghost" onClick={stop} disabled={phase === "cancelling"}>
-                  {phase === "cancelling" ? "Stopping…" : "Stop"}
+      <section className="detail-panel" aria-label="Claim review">
+        {phase === "loading" && <p className="state-card" role="status">Loading claim…</p>}
+        {!selected && phase === "idle" && (
+          <div className="empty-state">
+            <span className="empty-state-mark" aria-hidden="true">CS</span>
+            <p className="eyebrow">Ready for review</p>
+            <h2>
+              {queueError ? "Queue unavailable"
+                : queueLoading ? "Loading claims"
+                  : claims.length === 0 ? "No claims to review" : "Select a claim"}
+            </h2>
+            <p>
+              {queueError
+                ? "Retry loading the claims queue before opening a review."
+                : queueLoading
+                  ? "Your claims are being loaded."
+                  : claims.length === 0
+                    ? "Claims will appear here when they are available to your reviewer session."
+                    : "Choose a claim from the queue to inspect its evidence and begin triage."}
+            </p>
+          </div>
+        )}
+        {error && (
+          <div className="error-banner" role="alert">
+            <strong>Unable to complete this action</strong>
+            <p>{error}</p>
+          </div>
+        )}
+        {selected && (
+          <>
+            <header className="claim-header">
+              <div>
+                <p className="eyebrow">Claim review · {selected.claim_id}</p>
+                <div className="claim-title-line">
+                  <h2>{selected.claim_id}</h2>
+                  <span className={`status-pill status-${statusClass(selected.status)}`}>{formatStatus(selected.status)}</span>
+                </div>
+                <p className="claim-policy">{selected.product} · {formatStatus(selected.claim_type)} · Policy {selected.policy_number}</p>
+              </div>
+              <div className="claim-actions">
+                <button type="button" className="button button-primary" onClick={runTriage}
+                  disabled={busy || phase === "awaiting_approval"}>
+                  {phase === "running" || phase === "cancelling" ? "Triage in progress" : "Start triage"}
                 </button>
-              )}
-              {phase === "error" && (
-                <button type="button" className="ghost" onClick={reconnect}>Retry</button>
+                {(phase === "running" || phase === "cancelling") && (
+                  <button type="button" className="button button-secondary" onClick={stop} disabled={phase === "cancelling"}>
+                    {phase === "cancelling" ? "Stopping…" : "Stop"}
+                  </button>
+                )}
+                {phase === "error" && (
+                  <button type="button" className="button button-secondary" onClick={reconnect}>Retry</button>
+                )}
+              </div>
+            </header>
+
+            <div className="claim-facts">
+              <div><span>Claimed amount</span><strong>{inr(selected.claimed_amount)}</strong></div>
+              <div><span>Incident date</span><strong>{selected.incident_date}</strong></div>
+              <div><span>Reported date</span><strong>{selected.reported_date}</strong></div>
+              {selected.claim_version != null && (
+                <div><span>Claim version</span><strong>v{selected.claim_version}</strong></div>
               )}
             </div>
 
-            {(log.length > 0 || result) && (
-              <section className="stream" aria-label="Progress">
-                {log.map((l, i) => (
-                  <div key={i} className={`log ${l.kind}`}>{l.text}</div>
-                ))}
+            <section className="surface-card statement-card">
+              <div className="card-heading">
+                <div>
+                  <p className="eyebrow">Intake</p>
+                  <h3>Claimant statement</h3>
+                </div>
+                <span className="privacy-label">PII-screened</span>
+              </div>
+              <p className="statement-copy">{selected.claimant_statement}</p>
+              <div className="documents-block">
+                <span className="section-label">Documents received</span>
+                {selected.documents_received.length > 0 ? (
+                  <ul className="document-list">
+                    {selected.documents_received.map((document) => (
+                      <li key={document}><span aria-hidden="true">✓</span>{formatStatus(document)}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted-copy">No documents recorded.</p>
+                )}
+              </div>
+            </section>
+
+            {(log.length > 0 || result || phase === "running" || phase === "cancelling") && (
+              <section className="surface-card progress-card" aria-label="Triage progress">
+                <div className="card-heading">
+                  <div>
+                    <p className="eyebrow">Agent activity</p>
+                    <h3>{phase === "running" || phase === "cancelling" ? "Triage in progress" : "Triage activity"}</h3>
+                  </div>
+                  {(phase === "running" || phase === "cancelling") && <span className="activity-indicator">Live</span>}
+                </div>
+                {log.length > 0 ? (
+                  <ol className="activity-list">
+                    {log.map((line, index) => (
+                      <li key={`${line.kind}-${index}`} className={`activity-item activity-${line.kind}`}>
+                        <span className="activity-dot" aria-hidden="true" />
+                        <span>{line.text}</span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="muted-copy">Waiting for the first progress update from the triage service.</p>
+                )}
               </section>
             )}
 
             {result && (
-              <section className={`result ${String(result.decision ?? "").toLowerCase()}`}>
-                <h3>Recommendation: {result.decision ?? "—"}</h3>
-                <p className="muted">
-                  status {result.status ?? "—"}
-                  {result.claim_version != null && ` · claim v${result.claim_version}`}
-                  {result.proposal_version != null && ` · proposal v${result.proposal_version}`}
-                  {result.latency_ms != null && ` · ${result.latency_ms}ms`}
-                </p>
+              <section className={`surface-card result-card result-${statusClass(String(result.decision ?? ""))}`}>
+                <div className="card-heading">
+                  <div>
+                    <p className="eyebrow">Agent recommendation</p>
+                    <h3>Recommendation: {result.decision ?? "—"}</h3>
+                  </div>
+                  <span className={`status-pill status-${statusClass(String(result.decision ?? ""))}`}>
+                    {formatStatus(String(result.decision ?? "Unavailable"))}
+                  </span>
+                </div>
+                <div className="result-meta">
+                  <span>Status: {formatStatus(result.status ?? "Unavailable")}</span>
+                  {result.claim_version != null && <span>Claim v{result.claim_version}</span>}
+                  {result.proposal_version != null && <span>Proposal v{result.proposal_version}</span>}
+                  {result.latency_ms != null && <span>{result.latency_ms} ms</span>}
+                </div>
                 {result.decision === "COVERED" && result.payout_amount != null && (
-                  <div className="payout">
-                    <p><strong>Payout:</strong> {inr(result.payout_amount)}</p>
-                    <p className="muted">claimed {inr(selected.claimed_amount)}{result.thread_id ? ` · thread ${result.thread_id}` : ""}</p>
+                  <div className="payout-summary">
+                    <div><span>Recommended payout</span><strong>{inr(result.payout_amount)}</strong></div>
+                    <div><span>Claimed amount</span><strong>{inr(selected.claimed_amount)}</strong></div>
                   </div>
                 )}
-                {(result.missing_documents ?? []).length > 0 &&
-                  <p><strong>Missing documents:</strong> {(result.missing_documents ?? []).join(", ")}</p>}
-                {(result.fraud_indicators ?? []).length > 0 && (
-                  <p className="flags"><strong>Fraud flags:</strong>{" "}
-                    {(result.fraud_indicators ?? []).map((f) => <span key={f} className="badge flag">{f}</span>)}
-                  </p>
+                {result.rationale && <p className="rationale-copy">{result.rationale}</p>}
+                {(result.missing_documents ?? []).length > 0 && (
+                  <div className="result-detail">
+                    <span className="section-label">Missing documents</span>
+                    <ul className="tag-list">
+                      {(result.missing_documents ?? []).map((document) => <li key={document}>{formatStatus(document)}</li>)}
+                    </ul>
+                  </div>
                 )}
-                {result.primary_clause && <p><strong>Primary clause:</strong> {result.primary_clause}</p>}
+                {(result.fraud_indicators ?? []).length > 0 && (
+                  <div className="result-detail">
+                    <span className="section-label">Fraud indicators</span>
+                    <ul className="tag-list tag-list-risk">
+                      {(result.fraud_indicators ?? []).map((indicator) => <li key={indicator}>{formatStatus(indicator)}</li>)}
+                    </ul>
+                  </div>
+                )}
+                {result.primary_clause && (
+                  <p className="primary-clause"><span className="section-label">Primary clause</span>{result.primary_clause}</p>
+                )}
                 {result.citation_snapshots && result.citation_snapshots.length > 0 ? (
                   <div className="citations">
-                    {result.citation_snapshots.map((c) => (
-                      <details key={c.clause_id} className="citation">
-                        <summary>{c.clause_id}{c.title ? ` — ${c.title}` : ""}</summary>
-                        <p>{c.text}</p>
-                        <p className="muted">
-                          policy {c.policy_version ?? "?"} · hash {c.content_hash ?? "?"} · score {c.score}
+                    <span className="section-label">Supporting policy wording</span>
+                    {result.citation_snapshots.map((citation) => (
+                      <details key={citation.clause_id} className="citation">
+                        <summary>
+                          <span>{citation.clause_id}{citation.title ? ` · ${citation.title}` : ""}</span>
+                          <span className="citation-toggle">View wording</span>
+                        </summary>
+                        <p>{citation.text}</p>
+                        <p className="citation-meta">
+                          Policy {citation.policy_version ?? "unavailable"} · Hash {citation.content_hash ?? "unavailable"} · Score {citation.score}
                         </p>
                       </details>
                     ))}
                   </div>
                 ) : (result.cited_clauses ?? []).length > 0 ? (
-                  <p className="muted">cited: {(result.cited_clauses ?? []).join(", ")}</p>
+                  <p className="muted-copy">Cited clauses: {(result.cited_clauses ?? []).join(", ")}</p>
                 ) : null}
-                {result.rationale && <p>{result.rationale}</p>}
-                <p className="muted">
-                  {result.status === "recorded" ? "Decision recorded" : result.status}
-                  {payoutActionId && ` · simulated payout ${(deliveryState ?? "pending").toLowerCase()}`}
-                  {" · "}{usageLine(result)}
-                  {payoutReceipt && ` · receipt ${payoutReceipt}`}
-                </p>
+                <div className="result-footer">
+                  <span>
+                    {payoutActionId
+                      ? `Decision recorded · simulated payout ${(deliveryState ?? "pending").toLowerCase()}`
+                      : result.status === "recorded" || deliveryState
+                        ? `Decision recorded · delivery ${(deliveryState ?? "pending").toLowerCase()}`
+                        : `status ${result.status ?? "Recommendation ready"}`}
+                    {payoutReceipt && ` · receipt ${payoutReceipt}`}
+                  </span>
+                  <span>{usageLine(result)}</span>
+                </div>
               </section>
             )}
 
             {approval && (phase === "awaiting_approval" || phase === "submitting") && (
-              <section className="approval">
-                <h3>Approval required</h3>
-                <p>
+              <section className="surface-card approval-card">
+                <div className="card-heading">
+                  <div>
+                    <p className="eyebrow">Decision gate</p>
+                    <h3>Approval required</h3>
+                  </div>
+                  <span className="version-pill">Proposal v{approval.proposalVersion ?? "?"}</span>
+                </div>
+                <p className="approval-summary">
                   Proposal v{approval.proposalVersion ?? "?"} under review
                   {approval.claimVersion != null && ` · claim v${approval.claimVersion}`}.
                   {result?.decision ? ` Recommendation: ${result.decision}` : ""}
                   {result?.payout_amount != null && result.decision === "COVERED"
                     ? ` · payout ${inr(result.payout_amount)}` : ""}
                 </p>
-                <label className="field">
+                <label className="field" htmlFor="review-note">
                   Note{approval.proposalVersion != null ? " (required for edit or rejection)" : ""}
-                  <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} />
+                  <textarea id="review-note" value={note} onChange={(e) => setNote(e.target.value)} rows={3} />
                 </label>
-                <label className="field">
+                <label className="field" htmlFor="payout-override">
                   Payout override (INR, edit only)
-                  <input value={editAmount} onChange={(e) => setEditAmount(e.target.value)} inputMode="numeric" />
+                  <input id="payout-override" type="number" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} inputMode="numeric" />
                 </label>
-                <div className="actions">
-                  <button type="button" onClick={() => decide("approve")} disabled={phase === "submitting"}>
+                <div className="decision-actions">
+                  <button type="button" className="button button-primary" onClick={() => decide("approve")} disabled={phase === "submitting"}>
                     {phase === "submitting" ? "Submitting…" : "Approve"}
                   </button>
-                  <button type="button" className="ghost" onClick={() => decide("edit")} disabled={phase === "submitting"}>
+                  <button type="button" className="button button-secondary" onClick={() => decide("edit")} disabled={phase === "submitting"}>
                     Approve with edit
                   </button>
-                  <button type="button" className="danger" onClick={() => decide("reject")} disabled={phase === "submitting"}>
+                  <button type="button" className="button button-danger" onClick={() => decide("reject")} disabled={phase === "submitting"}>
                     Reject
                   </button>
                 </div>
@@ -618,7 +1035,10 @@ export default function App() {
 
           </>
         )}
-      </main>
+      </section>
+          </div>
+        </main>
+      </div>
     </div>
   );
 }
