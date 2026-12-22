@@ -10,6 +10,7 @@ import pytest
 
 from api.app.approval.service import (
     ApprovalService,
+    CommitReceipt,
     ReviewContext,
     ReviewError,
     ReviewRequest,
@@ -27,16 +28,17 @@ class TransactionDouble:
         self.proposal = None
         self.events = []
         self.reviews = {}
+        self.receipts = {}
         self.lock = Lock()
 
     @contextmanager
     def transaction(self):
         with self.lock:
-            before = self.run, self.proposal, self.events.copy(), self.reviews.copy()
+            before = self.run, self.proposal, self.events.copy(), self.reviews.copy(), self.receipts.copy()
             try:
                 yield self
             except Exception:
-                self.run, self.proposal, self.events, self.reviews = before
+                self.run, self.proposal, self.events, self.reviews, self.receipts = before
                 raise
 
     def lock_run(self, run_id, fence):
@@ -79,6 +81,26 @@ class TransactionDouble:
         self.reviews[context.thread_id, request_id] = request, disposition
         if disposition.choice == "reject":
             self.run = replace(context, state="rejected")
+
+
+    def lock_approval(self, approval_id, expected_claim_id):
+        if self.run.claim_id != expected_claim_id:
+            raise ReviewError("claim_mismatch")
+        for _, disposition in self.reviews.values():
+            if disposition.approval_id == approval_id:
+                return self.run, self.proposal, disposition
+        raise ReviewError("approval_not_found")
+
+    def receipt_for_approval(self, approval_id):
+        return self.receipts.get(approval_id)
+
+    def record_outcome(self, context, proposal, approval):
+        actions = ("payout-1",) if proposal.payout_amount > 0 else ()
+        receipt = CommitReceipt("outcome-1", actions)
+        self.receipts[approval.approval_id] = receipt
+        self.run = replace(context, claim_version=context.claim_version + 1, state="completed")
+        self.events.append(("recorded", receipt.outcome_id))
+        return receipt
 
 
 @pytest.fixture
@@ -186,3 +208,69 @@ def test_concurrent_choices_leave_one_disposition(setup, competing_choice, expec
         assert approved == "approve"
     elif competing == "reject":
         assert store.run.state == "rejected"
+
+
+def approve(setup):
+    _, _, service, result, citations = setup
+    service.save_proposal("r1", 7, result, citations, fence=1)
+    return service.review("t1", "request-id", ReviewRequest("reviewer-1", "approve", 7, 1))
+
+
+def test_commit_replays_receipt_and_rechecks_reviewer_scope(setup, monkeypatch):
+    store, reviewers, service, _, _ = setup
+    approval = approve(setup)
+    receipt = service.commit(approval.approval_id, "record_decision", expected_claim_id="C42")
+    monkeypatch.setattr(service, "_clock", lambda: approval.expires_at)
+    assert receipt == CommitReceipt("outcome-1", ("payout-1",))
+    assert service.commit(approval.approval_id, "record_decision", expected_claim_id="C42") == receipt
+    assert store.events.count(("recorded", "outcome-1")) == 1
+
+    reviewers["reviewer-1"] = replace(reviewers["reviewer-1"], enabled=False)
+    with pytest.raises(ReviewError, match="reviewer_forbidden"):
+        service.commit(approval.approval_id, "record_decision", expected_claim_id="C42")
+
+
+@pytest.mark.parametrize(("scenario", "code"), [
+    ("cancelled", "approval_revoked"), ("fenced", "approval_revoked"),
+    ("expired", "approval_expired"), ("stale_claim", "stale_claim"),
+    ("tampered_action", "approval_revoked"), ("wrong_claim", "claim_mismatch"),
+])
+def test_commit_refuses_changed_approval_context(setup, monkeypatch, scenario, code):
+    store, _, service, _, _ = setup
+    approval = approve(setup)
+    claim = "C42"
+    if scenario == "cancelled":
+        store.run = replace(store.run, state="halted")
+    elif scenario == "fenced":
+        store.run = replace(store.run, fence=2)
+    elif scenario == "expired":
+        monkeypatch.setattr(service, "_clock", lambda: approval.expires_at)
+    elif scenario == "stale_claim":
+        store.run = replace(store.run, claim_version=8)
+    elif scenario == "tampered_action":
+        store.proposal = replace(store.proposal, frozen_action="{}")
+    else:
+        claim = "OTHER"
+    with pytest.raises(ReviewError, match=code):
+        service.commit(approval.approval_id, "record_decision", expected_claim_id=claim)
+    assert store.receipts == {}
+    assert store.events == [("approval_required", 1)]
+
+
+def test_commit_is_retryable_after_transaction_rolls_back(setup, monkeypatch):
+    store, _, service, _, _ = setup
+    approval = approve(setup)
+    record_outcome = store.record_outcome
+
+    def fail_after_write(*args):
+        record_outcome(*args)
+        raise RuntimeError("simulated transaction failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "record_outcome", fail_after_write)
+        with pytest.raises(RuntimeError, match="simulated transaction failure"):
+            service.commit(approval.approval_id, "record_decision", expected_claim_id="C42")
+    assert not store.receipts
+    assert store.run.state == "awaiting_approval"
+    assert store.events == [("approval_required", 1)]
+    assert service.commit(approval.approval_id, "record_decision", expected_claim_id="C42").outcome_id == "outcome-1"

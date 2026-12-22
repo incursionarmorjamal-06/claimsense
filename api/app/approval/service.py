@@ -72,6 +72,12 @@ class Disposition:
     choice: Literal["approve", "reject"]
 
 
+@dataclass(frozen=True)
+class CommitReceipt:
+    outcome_id: str
+    action_ids: tuple[str, ...]
+
+
 class ReviewTransaction(Protocol):
     """Adapters hold the claim lock before the proposal lock until transaction exit."""
 
@@ -95,6 +101,19 @@ class ReviewTransaction(Protocol):
         disposition: Disposition,
     ) -> None:
         """Store the request and approval, or close the run on rejection."""
+
+
+    def lock_approval(
+        self, approval_id: str, expected_claim_id: str
+    ) -> tuple[ReviewContext, Proposal, Disposition]:
+        """Resolve approval and lock claim then proposal. Reject a mismatched claim."""
+
+    def receipt_for_approval(self, approval_id: str) -> CommitReceipt | None: ...
+
+    def record_outcome(
+        self, context: ReviewContext, proposal: Proposal, approval: Disposition
+    ) -> CommitReceipt:
+        """Consume approval and write outcome, versions, timeline, audit and payout intent atomically."""
 
 
 def _canonical(value: object) -> str:
@@ -256,3 +275,57 @@ class ApprovalService:
             )
             tx.save_review(context, request_id, request, disposition)
             return disposition
+
+    def _validate_approval_binding(
+        self, context: ReviewContext, proposal: Proposal, approval: Disposition,
+        approval_id: str, action_kind: str, expected_claim_id: str,
+    ) -> None:
+        if context.claim_id != expected_claim_id or approval.claim_id != expected_claim_id:
+            raise ReviewError("claim_mismatch")
+        if proposal.action_kind != action_kind:
+            raise ReviewError("wrong_action")
+        if (
+            approval.approval_id != approval_id
+            or approval.choice != "approve"
+            or approval.proposal_version != proposal.version
+            or approval.claim_version != proposal.context.claim_version
+            or proposal.context.claim_id != expected_claim_id
+            or proposal.context.run_id != context.run_id
+            or proposal.context.organization != context.organization
+            or approval.action_hash != proposal.action_hash
+            or hashlib.sha256(proposal.frozen_action.encode("utf-8")).hexdigest() != approval.action_hash
+        ):
+            raise ReviewError("approval_revoked")
+        self._authorize(approval.reviewer_id, proposal)
+
+    def _validate_current_approval(
+        self, tx: ReviewTransaction, context: ReviewContext, proposal: Proposal,
+        approval: Disposition,
+    ) -> None:
+        if context.claim_version != approval.claim_version or context.run_claim_version != approval.claim_version:
+            raise ReviewError("stale_claim")
+        current = tx.current_proposal(context.claim_id)
+        if current != proposal:
+            raise ReviewError("stale_proposal")
+        if context.state != "awaiting_approval" or context.fence != proposal.context.fence:
+            raise ReviewError("approval_revoked")
+        if approval.expires_at is None or approval.expires_at <= self._clock():
+            raise ReviewError("approval_expired")
+
+    def authorize(self, approval_id: str, action_kind: str, *, expected_claim_id: str) -> None:
+        with self._transaction() as tx:
+            context, proposal, approval = tx.lock_approval(approval_id, expected_claim_id)
+            self._validate_approval_binding(context, proposal, approval, approval_id, action_kind, expected_claim_id)
+            self._validate_current_approval(tx, context, proposal, approval)
+
+    def commit(self, approval_id: str, action_kind: str, *, expected_claim_id: str) -> CommitReceipt:
+        if action_kind != "record_decision":
+            raise ReviewError("wrong_action")
+        with self._transaction() as tx:
+            context, proposal, approval = tx.lock_approval(approval_id, expected_claim_id)
+            self._validate_approval_binding(context, proposal, approval, approval_id, action_kind, expected_claim_id)
+            receipt = tx.receipt_for_approval(approval_id)
+            if receipt is not None:
+                return receipt
+            self._validate_current_approval(tx, context, proposal, approval)
+            return tx.record_outcome(context, proposal, approval)
