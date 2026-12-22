@@ -150,6 +150,8 @@ def test_numbered_migrations_are_repeatable(postgres_url):
             (2, "002_persistence.sql"),
             (3, "003_run_leases.sql"),
             (4, "004_runtime_roles.sql"),
+            (5, "005_auth.sql"),
+            (6, "006_api_contract_versions.sql"),
         ]
         assert conn.execute(
             "SELECT extname FROM pg_extension WHERE extname = 'vector'"
