@@ -63,7 +63,7 @@ def test_scoped_retrieval_report(tmp_path, capsys):
         t = truth[claim["claim_id"]]
         deciding = t["primary_clause"]
         policy = policies[claim["policy_number"]]
-        scope = scope_for_policy(policy, as_of=claim["incident_date"])
+        scope = scope_for_policy(policy)
         query = _query_for(claim)
         try:
             result = retrieve(scope, query, k=5, store=store)

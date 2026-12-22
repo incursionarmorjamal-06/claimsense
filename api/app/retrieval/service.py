@@ -13,7 +13,6 @@ no clauses. R1 maps these to its safe-failure path.
 """
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -106,11 +105,17 @@ def retrieve(scope: RetrievalScope, query: str, k: int = 5, *,
                            ranked_hits=ranked)
 
 
-def scope_for_policy(policy: dict, as_of: date | str | None = None) -> RetrievalScope:
-    """Build a RetrievalScope from a policy row (product + bound revision)."""
+def scope_for_policy(policy: dict) -> RetrievalScope:
+    """Resolve wording at policy inception. R1 checks incident eligibility separately."""
+    product = policy.get("product")
     revision = policy.get("policy_version")
-    if not policy.get("product") or not revision:
-        raise UnknownScopeError("policy lacks product or policy_version binding")
-    if isinstance(as_of, str):
-        as_of = date.fromisoformat(as_of)
-    return RetrievalScope(product=policy["product"], revision=revision, as_of=as_of)
+    inception = policy.get("inception_date")
+    if not product or not revision or not inception:
+        raise UnknownScopeError("policy lacks product, policy_version or inception_date binding")
+    try:
+        as_of = date.fromisoformat(inception) if isinstance(inception, str) else inception
+    except ValueError as exc:
+        raise UnknownScopeError("policy has an invalid inception_date binding") from exc
+    if not isinstance(as_of, date):
+        raise UnknownScopeError("policy has an invalid inception_date binding")
+    return RetrievalScope(product=product, revision=revision, as_of=as_of)

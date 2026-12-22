@@ -3,13 +3,14 @@
 Covers the acceptance cases — expired version, unpublished clause, other
 product, applicable GENERAL clause, deciding clause outside the top-k hits —
 plus typed failures, manifest binding validation and restart-stable citations.
-PostgreSQL/pgvector coverage runs when DATABASE_URL is set (see
+PostgreSQL/pgvector coverage runs when TEST_DATABASE_URL or DATABASE_URL is set (see
 TestPostgresStore); the corpus store exercises identical scope semantics
 key-free.
 """
 from __future__ import annotations
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from api.app.retrieval.manifest import (
     manifest_path_for,
     write_default_manifest,
 )
+from api.app.retrieval.service import UnknownScopeError
 from api.app.retrieval.store import CorpusStore
 
 GENERAL_MD = """# General Conditions
@@ -167,13 +169,43 @@ def test_unknown_product_and_revision_typed_failures(corpus):
     assert getattr(exc.value, "code", "") == "unknown_scope"
 
 
-def test_scope_for_policy_binds_revision():
-    policy = {"product": "MOTOR", "policy_version": "abc123"}
-    scope = scope_for_policy(policy, as_of="2026-06-01")
-    assert scope.product == "MOTOR" and scope.revision == "abc123"
-    assert scope.as_of == date(2026, 6, 1)
-    with pytest.raises(Exception):
+def test_scope_for_policy_keeps_period_clause_citable_for_a_late_incident(tmp_path):
+    wd = _write_corpus(tmp_path)
+    period = {"effective_from": "2026-01-01", "effective_to": "2026-06-30"}
+    store = CorpusStore(wd, _manifest(wd, GENERAL=period, MOTOR=period))
+    bound_scope = _scope(store)
+    policy = {
+        "product": "MOTOR",
+        "policy_version": bound_scope.revision,
+        "inception_date": "2026-03-01",
+        "expiry_date": "2026-06-30",
+    }
+    incident = date(2026, 7, 1)
+    with pytest.raises(UnknownScopeError):
+        retrieve(RetrievalScope("MOTOR", bound_scope.revision, incident), "policy period", store=store)
+
+    scope = scope_for_policy(policy)
+    assert scope == RetrievalScope("MOTOR", bound_scope.revision, date(2026, 3, 1))
+    result = retrieve(scope, "policy period", store=store)
+    assert "GEN-1.1" in {clause.clause_id for clause in result.applicable_clauses}
+
+
+def test_scope_for_policy_reports_missing_or_invalid_binding():
+    with pytest.raises(UnknownScopeError):
         scope_for_policy({"product": "MOTOR"})
+    with pytest.raises(UnknownScopeError):
+        scope_for_policy({
+            "product": "MOTOR", "policy_version": "rev", "inception_date": "invalid",
+        })
+
+
+def test_published_revision_with_no_clauses_has_distinct_error(tmp_path):
+    wd = _write_corpus(tmp_path)
+    (wd / "GENERAL.md").write_text("# Empty general wording", encoding="utf-8")
+    (wd / "MOTOR.md").write_text("# Empty motor wording", encoding="utf-8")
+    store = CorpusStore(wd, _manifest(wd))
+    with pytest.raises(NoApplicableClausesError):
+        retrieve(_scope(store), "damage", store=store)
 
 
 def test_restart_reproduces_ids_and_hashes(tmp_path):
@@ -218,25 +250,30 @@ def test_emit_manifest_roundtrip(tmp_path):
 
 
 class TestPostgresStore:
-    """pgvector path — runs only when DATABASE_URL points at a migrated DB."""
+    """pgvector path. A configured database must pass, including in CI."""
 
     @pytest.fixture()
-    def pg_store(self, tmp_path):
-        dsn = __import__("os").environ.get("DATABASE_URL")
+    def pg_store(self, tmp_path, request):
+        dsn = os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
         if not dsn:
-            pytest.skip("DATABASE_URL not set")
-        psycopg = pytest.importorskip("psycopg")
-        try:
-            conn = psycopg.connect(dsn)
-            conn.close()
-        except Exception:
-            pytest.skip("PostgreSQL not reachable")
+            pytest.skip("TEST_DATABASE_URL or DATABASE_URL is required for pgvector integration")
         from api.app.retrieval.store import PostgresStore
-        wd = _write_corpus(tmp_path)
-        _manifest(wd)
         from scripts.import_policy import import_corpus
-        import_corpus(wd, manifest_path_for(wd), dsn)
+
+        wd = _write_corpus(tmp_path)
+        if getattr(request, "param", None) == "empty":
+            (wd / "GENERAL.md").write_text("# Empty general wording", encoding="utf-8")
+            (wd / "MOTOR.md").write_text("# Empty motor wording", encoding="utf-8")
+        import_corpus(wd, _manifest(wd), dsn)
         return PostgresStore(dsn), wd
+
+    @pytest.mark.parametrize("pg_store", ["empty"], indirect=True)
+    def test_published_revision_with_no_clauses_has_distinct_error(self, pg_store):
+        store, wd = pg_store
+        revision = next(entry.revision for entry in load_manifest(manifest_path_for(wd), wd)
+                        if entry.product == "MOTOR")
+        with pytest.raises(NoApplicableClausesError):
+            retrieve(RetrievalScope("MOTOR", revision), "damage", store=store)
 
     def test_scoped_retrieval_matches_corpus(self, pg_store):
         store, wd = pg_store

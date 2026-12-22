@@ -72,21 +72,16 @@ def _in_effective_window(row: RevisionRow, as_of: date | None) -> bool:
     return True
 
 
-def _resolve(rows_by_key: dict[tuple[str, str], RevisionRow],
-             clauses: dict[tuple[str, str], list[ClauseRow]],
-             scope: RetrievalScope) -> tuple[RevisionRow, str] | None:
-    """Return (product revision row, bound GENERAL revision) or None."""
+def _scoped_from_maps(
+    rows_by_key: dict[tuple[str, str], RevisionRow],
+    clauses: dict[tuple[str, str], list[ClauseRow]],
+    scope: RetrievalScope,
+) -> list[ClauseRow]:
     rev = rows_by_key.get((scope.product, scope.revision))
     if rev is None or rev.status != "published" or not _in_effective_window(rev, scope.as_of):
-        return None
-    return rev, rev.general_revision or ""
-
-
-def _scoped_from_maps(rows_by_key, clauses, scope) -> list[ClauseRow]:
-    resolved = _resolve(rows_by_key, clauses, scope)
-    if resolved is None:
-        return []
-    rev, gen_rev = resolved
+        raise UnknownScopeError(
+            f"no published applicable wording for {scope.product}@{scope.revision}")
+    gen_rev = rev.general_revision
     out = list(clauses.get((scope.product, scope.revision), ()))
     if gen_rev:
         gen = rows_by_key.get((GENERAL, gen_rev))
@@ -136,13 +131,7 @@ class CorpusStore:
             self.clauses[(entry.product, entry.revision)] = rows
 
     def scoped_clauses(self, scope: RetrievalScope) -> list[ClauseRow]:
-        if scope.product not in {e.product for e in self.entries}:
-            raise UnknownScopeError(f"unknown product scope: {scope.product!r}")
-        rows = _scoped_from_maps(self.rows_by_key, self.clauses, scope)
-        if not rows:
-            raise UnknownScopeError(
-                f"no published applicable wording for {scope.product}@{scope.revision}")
-        return rows
+        return _scoped_from_maps(self.rows_by_key, self.clauses, scope)
 
 
 class PostgresStore:
@@ -189,9 +178,6 @@ class PostgresStore:
                 clause_id=r[0], product=r[1], revision=r[2], ordinal=r[3],
                 title=r[4], text=r[5], content_hash=r[6],
                 embedding=_parse_vector(r[7])) for r in cur.fetchall()]
-        if not rows:
-            raise UnknownScopeError(
-                f"no applicable clauses for {scope.product}@{scope.revision}")
         return rows
 
 
