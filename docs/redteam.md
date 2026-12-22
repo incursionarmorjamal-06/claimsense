@@ -97,6 +97,39 @@ remain necessary.
 
 ## Verification update — 2026-12-22
 
+**Candidate:** latest observed project revision after the integer-version and
+Redis dispatch changes. The expanded Compose smoke now exercises authenticated
+triage, a revised proposal with a higher integer version, and rejection.
+
+**Checks:** `uv lock --check`, repository-wide Ruff, mypy, and
+`git diff --check` passed. Full Python tests: **147 passed, 32 skipped**, with
+one upstream Authlib deprecation warning. Python coverage (`pytest --cov
+--cov-report=term-missing`) passed at **62% total** across API and MCP
+(statements and branches are enabled; no project threshold is configured).
+Frontend typecheck, production build and coverage tests passed (**17 tests**):
+78.39% statements, 68.69% branches, 78.66% functions and 82.01% lines.
+`CLAIMSENSE_COMPOSE_SMOKE=1 uv run --locked pytest -q
+tests/test_ops_compose.py` passed **2 tests**.
+
+The public API now maps source fingerprints to positive integer claim
+revisions and checkpoint identities to durable positive integer proposal
+versions; the approval DTO and route use the TDD-10 field names and recheck
+current versions. Redis dispatch publishes only action ID and lease epoch,
+validates structured MCP results and PostgreSQL state before acknowledgment,
+and falls back to dispatching the same lease if Redis publication fails.
+Focused and full tests passed for these changes.
+
+**Still unverified or blocked:** 32 skipped tests include direct
+PostgreSQL/pgvector integration requirements; Compose smoke does not establish
+worker crash/restart, persistent Redis-volume recovery or live MCP/Redis/
+PostgreSQL recovery. No live model/Langfuse run, boundary PII canary across
+model/SSE/log/export, or dependency/secret/image scan was run. TDD-owner
+review and the real approval-to-commit integration path remain open. The
+overall safety/release checkpoint remains **blocked**; these results do not
+constitute PR or release approval.
+
+## Verification update — 2026-12-22
+
 **Candidate:** latest observed uncommitted worktree on
 `feature/app-owned-jwt-auth`, base `fe9f65a`. This supplements the snapshots
 above; it does not establish a reviewed or release-ready candidate.
