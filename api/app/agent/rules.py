@@ -6,6 +6,7 @@ claimant's free text need judgement.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from math import isfinite
@@ -46,8 +47,19 @@ def prior_claim_window_start(incident: date) -> date:
         return incident.replace(year=incident.year - 1, day=28)
 
 
-def fraud_indicators(claim: dict, policy: dict, history: list[dict] | None = None, *,
-                     scoped_history: bool = False, prior_claim_count: int | None = None) -> list[str]:
+def count_recent_claims(incident_date: str, dates: Iterable[str]) -> int:
+    incident = _d(incident_date)
+    try:
+        window_start = incident.replace(year=incident.year - 1)
+    except ValueError:
+        window_start = incident.replace(year=incident.year - 1, day=28)
+    return sum(1 for value in dates if window_start <= _d(value) < incident)
+
+
+def fraud_indicators(
+    claim: dict, policy: dict, history: list[dict] | None = None, *,
+    scoped_history: bool = False, prior_claim_count: int | None = None,
+) -> list[str]:
     """GEN-3.1 indicators a/b/c. Two or more -> REFER_SIU."""
     ind = []
     incident = _d(claim["incident_date"])
@@ -56,12 +68,9 @@ def fraud_indicators(claim: dict, policy: dict, history: list[dict] | None = Non
     if 0 <= (incident - inception).days <= 15:
         ind.append("a")
     if prior_claim_count is None:
-        window_start = prior_claim_window_start(incident)
-        prior_claim_count = sum(
-            1 for row in history or []
-            if (scoped_history or row.get("customer_id") == claim["customer_id"])
-            and window_start <= _d(row["date"]) < incident
-        )
+        dates = (h["date"] for h in history
+                 if scoped_history or h.get("customer_id") == claim["customer_id"])
+        prior_claim_count = count_recent_claims(claim["incident_date"], dates)
     if prior_claim_count >= 3:
         ind.append("b")
     if (reported - incident).days > 30:

@@ -124,14 +124,18 @@ def _nonnegative_number(value: object) -> bool:
         return False
 
 
-def screen_evidence(claim: dict, policy: dict, history: list[dict]) -> ScreenedEvidence:
+def screen_evidence(
+    claim: dict,
+    policy: dict,
+    history: list[dict] | dict[str, int],
+) -> ScreenedEvidence:
     """Minimize MCP evidence before it can enter graph state or checkpoints."""
     unsafe = ScreenedEvidence(False, {}, {}, 0, ["unsafe_evidence"])
     if not isinstance(claim, dict) or not set(claim).issubset(_CLAIM_FIELDS):
         return unsafe
     if not isinstance(policy, dict) or not set(policy).issubset(_POLICY_FIELDS):
         return unsafe
-    if not isinstance(history, list):
+    if not isinstance(history, (list, dict)):
         return unsafe
 
     required_claim = {
@@ -235,19 +239,26 @@ def screen_evidence(claim: dict, policy: dict, history: list[dict]) -> ScreenedE
 
     incident = date.fromisoformat(claim["incident_date"])
     window_start = prior_claim_window_start(incident)
-    customer_id = claim.get("customer_id")
-    prior_count = 0
-    for record in history:
-        if not isinstance(record, dict) or not set(record).issubset(_HISTORY_FIELDS):
+    if isinstance(history, dict):
+        if set(history) != {"prior_claim_count"}:
             return unsafe
-        if ("date" not in record or not _valid_date(record["date"])
-                or record.get("customer_id") != customer_id):
+        prior_count = history["prior_claim_count"]
+        if type(prior_count) is not int or prior_count < 0:
             return unsafe
-        previous_date = date.fromisoformat(record["date"])
-        if previous_date >= incident:
-            return unsafe
-        if window_start <= previous_date:
-            prior_count += 1
+    else:
+        customer_id = claim.get("customer_id")
+        prior_count = 0
+        for record in history:
+            if not isinstance(record, dict) or not set(record).issubset(_HISTORY_FIELDS):
+                return unsafe
+            if ("date" not in record or not _valid_date(record["date"])
+                    or record.get("customer_id") != customer_id):
+                return unsafe
+            previous_date = date.fromisoformat(record["date"])
+            if previous_date >= incident:
+                return unsafe
+            if window_start <= previous_date:
+                prior_count += 1
 
     claim_out: dict[str, Any] = {
         key: claim[key] for key in (

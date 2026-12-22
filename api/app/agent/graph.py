@@ -67,7 +67,7 @@ class AgentState(TypedDict, total=False):
     claim_id: str
     claim: dict
     policy: dict
-    history: list  # Date-only history from checkpoints created before evidence screening.
+    history: list
     prior_claim_count: int
     guard_codes: list
     redacted_statement: str
@@ -106,16 +106,10 @@ async def load_claim(state: AgentState, mcp: McpClient) -> AgentState:
     state["history"] = []
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "load_claim", "message": "loading claim"})
-    claim = await mcp.call("get_claim", {"claim_id": state["claim_id"]})
-    if (not isinstance(claim, dict) or claim.get("claim_id") != state["claim_id"]
-            or any(not isinstance(claim.get(key), str) or not claim[key]
-                   for key in ("policy_number", "customer_id", "incident_date"))):
-        state.update(stop_reason="unsafe_evidence", guard_codes=["unsafe_evidence"])
-        return state
-
-    policy = await mcp.call("get_policy", {"policy_number": claim["policy_number"]})
-    history = await mcp.call("get_claim_history", {
-        "customer_id": claim["customer_id"], "before_date": claim["incident_date"]})
+    scope = {"claim_id": state["claim_id"]}
+    claim = await mcp.call("get_claim", scope)
+    policy = await mcp.call("get_policy", scope)
+    history = await mcp.call("get_claim_history", scope)
     screened = screen_evidence(claim, policy, history)
     if not screened.allowed:
         state.update(stop_reason=screened.codes[0], guard_codes=screened.codes)
@@ -145,8 +139,8 @@ async def fraud_check(state: AgentState) -> AgentState:
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "fraud_check", "message": "checking fraud indicators"})
     inds = rules.fraud_indicators(
-        state["claim"], state["policy"], state.get("history"),
-        scoped_history=True, prior_claim_count=state.get("prior_claim_count"),
+        state["claim"], state["policy"], state.get("history", []), scoped_history=True,
+        prior_claim_count=state.get("prior_claim_count"),
     )
     state["fraud_indicators"] = inds
     state["fraud_list"] = inds

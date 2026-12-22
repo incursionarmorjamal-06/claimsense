@@ -21,7 +21,7 @@ docker compose up --build
 
 ### Local dev
 
-Run from the repository root. Set `DATABASE_URL` in both backend terminals to the same PostgreSQL database. The API creates the runtime tables and initializes LangGraph persistence on startup. Use a separate database for tests.
+Run from the repository root. Set `DATABASE_URL` in both backend terminals to the same PostgreSQL database with pgvector installed. The API creates the runtime tables and initializes LangGraph persistence on startup. Use a separate database for tests.
 
 ```bash
 # Install backend dependencies in a virtual environment
@@ -41,7 +41,7 @@ cd frontend && npm install && npm run dev
 
 ## Test
 
-Set `TEST_DATABASE_URL` to a PostgreSQL database that permits creating and dropping isolated test schemas to run the persistence integration tests.
+Set `TEST_DATABASE_URL` to a PostgreSQL database with pgvector installed that permits creating and dropping isolated test schemas to run the persistence integration tests.
 
 ```bash
 cd claimsense
