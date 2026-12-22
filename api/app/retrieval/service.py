@@ -16,13 +16,18 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from api.app.contracts import ClauseHit
+from api.app.retrieval.bm25 import BM25Index
+from api.app.retrieval.clauses import Clause
 from api.app.retrieval.embed import EMBEDDING_DIMS, EMBEDDING_MODEL, EmbeddingError, embed_batch
 
 if TYPE_CHECKING:
     from api.app.retrieval.store import ClauseRow, ClauseStore
+
+Ranking = Literal["hybrid", "bm25", "vector"]
+RRF_RANK_CONSTANT = 60
 
 
 class RetrievalError(Exception):
@@ -73,20 +78,50 @@ def _cosine(query_vec: list[float], row_vec: tuple[float, ...]) -> float:
 def _to_record(row: "ClauseRow", score: float) -> ClauseRecord:
     return ClauseRecord(clause_id=row.clause_id, product=row.product,
                         policy_version=row.revision, content_hash=row.content_hash,
-                        title=row.title, text=row.text, score=round(score, 4))
+                        title=row.title, text=row.text, score=score)
 
 
 def _to_hit(row: "ClauseRow", score: float) -> ClauseHit:
     return ClauseHit(clause_id=row.clause_id, title=row.title, text=row.text,
-                     score=round(score, 4), policy_version=row.revision,
+                     score=score, policy_version=row.revision,
                      content_hash=row.content_hash)
+
+
+def _rank_clauses(
+    rows: list[ClauseRow], query: str, model: str, ranking: Ranking,
+) -> list[tuple[float, ClauseRow]]:
+    # Use the same scoped rows for both rankers and a stable order for ties.
+    rows = sorted(rows, key=lambda row: (row.clause_id, row.product, row.revision))
+    lexical: list[tuple[int, float]] = []
+    if ranking != "vector":
+        index = BM25Index([Clause(row.clause_id, row.product, row.title, row.text) for row in rows])
+        lexical = index.rank(query)
+    if ranking == "bm25":
+        scores = dict(lexical)
+        order = sorted(range(len(rows)), key=lambda i: -scores.get(i, 0.0))
+        return [(scores.get(i, 0.0), rows[i]) for i in order]
+
+    if any(r.embedding_model != model or len(r.embedding) != EMBEDDING_DIMS for r in rows):
+        raise EmbeddingError("embedding_index_model_mismatch")
+    query_vector = embed_batch([query], model)[0]
+    similarities = [_cosine(query_vector, row.embedding) for row in rows]
+    vector_order = sorted(range(len(rows)), key=lambda i: -similarities[i])
+    if ranking == "vector":
+        return [(round(similarities[i], 4), rows[i]) for i in vector_order]
+
+    # Reciprocal rank fusion gives each ranker equal weight without mixing score scales.
+    scores = dict.fromkeys(range(len(rows)), 0.0)
+    for order in ([i for i, _ in lexical], vector_order):
+        for rank, i in enumerate(order, start=1):
+            scores[i] += 1 / (RRF_RANK_CONSTANT + rank)
+    return [(scores[i], rows[i]) for i in sorted(scores, key=lambda i: -scores[i])]
 
 
 def retrieve(scope: RetrievalScope, query: str, k: int = 5, *,
              store: "ClauseStore | None" = None,
              data_dir: str | Path | None = None,
              manifest_path: str | Path | None = None,
-             model: str = EMBEDDING_MODEL) -> RetrievalResult:
+             model: str = EMBEDDING_MODEL, ranking: Ranking = "hybrid") -> RetrievalResult:
     """Return the applicable clause map plus ranked hits for ``query``."""
     if store is None:
         from api.app.retrieval.store import default_store
@@ -96,16 +131,13 @@ def retrieve(scope: RetrievalScope, query: str, k: int = 5, *,
         raise NoApplicableClausesError(
             f"revision {scope.product}@{scope.revision} resolved but has no clauses")
 
-    if any(r.embedding_model != model or len(r.embedding) != EMBEDDING_DIMS for r in rows):
-        raise EmbeddingError("embedding_index_model_mismatch")
-    q_vec = embed_batch([query], model)[0]
-    scored = sorted(
-        ((_cosine(q_vec, r.embedding), r) for r in rows),
-        key=lambda sr: (-sr[0], sr[1].clause_id, sr[1].product))
+    scored = _rank_clauses(rows, query, model, ranking)
     applicable = [_to_record(r, s) for s, r in scored]
+    if ranking == "bm25":
+        scored = [(s, r) for s, r in scored if s > 0]
     ranked = [_to_hit(r, s) for s, r in scored[:k]]
     return RetrievalResult(scope=scope, applicable_clauses=applicable,
-                           ranked_hits=ranked, embedding_model=model)
+                           ranked_hits=ranked, embedding_model="" if ranking == "bm25" else model)
 
 
 def scope_for_policy(policy: dict) -> RetrievalScope:

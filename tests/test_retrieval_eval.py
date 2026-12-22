@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
+from time import perf_counter
 
 from api.app.retrieval import retrieve, scope_for_policy, search_clauses
 from api.app.retrieval.manifest import write_default_manifest
+from api.app.retrieval.service import Ranking
 from api.app.retrieval.store import CorpusStore
 from eval.harness import aggregate, score_case
 
@@ -51,8 +53,7 @@ def _query_for(claim: dict) -> str:
 
 def test_scoped_retrieval_report(tmp_path, capsys):
     """TDD-02 acceptance metric: top-5 deciding-clause recall vs full-map
-    citation validity, candidate (scoped embeddings) vs BM25 baseline, on the
-    same frozen queries."""
+    citation validity for three rankers on the same frozen queries and scope."""
     out, store = _frozen_corpus(tmp_path)
     claims = json.loads((out / "claims.json").read_text())
     policies = {p["policy_number"]: p for p in json.loads((out / "policies.json").read_text())}
@@ -62,35 +63,33 @@ def test_scoped_retrieval_report(tmp_path, capsys):
         if line.strip()
     }
 
-    cand_recall = cand_valid = bm25_recall = 0
-    n = 0
+    modes: tuple[Ranking, ...] = ("bm25", "vector", "hybrid")
+    recall = dict.fromkeys(modes, 0)
+    valid = dict.fromkeys(modes, 0)
+    elapsed = dict.fromkeys(modes, 0.0)
     for claim in claims:
         t = truth[claim["claim_id"]]
         deciding = t["primary_clause"]
         policy = policies[claim["policy_number"]]
         scope = scope_for_policy(policy)
         query = _query_for(claim)
-        try:
-            result = retrieve(scope, query, k=5, store=store)
-        except Exception:
-            continue
-        n += 1
-        map_ids = {c.clause_id for c in result.applicable_clauses}
-        hit_ids = [h.clause_id for h in result.ranked_hits]
-        cand_valid += deciding in map_ids
-        cand_recall += deciding in hit_ids
-        bm25 = search_clauses(query, product=claim["product"], k=5, data_dir=out)
-        bm25_recall += deciding in {h.clause_id for h in bm25}
+        for mode in modes:
+            started = perf_counter()
+            result = retrieve(scope, query, k=5, store=store, ranking=mode)
+            elapsed[mode] += perf_counter() - started
+            valid[mode] += deciding in {c.clause_id for c in result.applicable_clauses}
+            recall[mode] += deciding in {h.clause_id for h in result.ranked_hits}
 
+    n = len(claims)
     report = {
         "cases": n,
-        "candidate_top5_deciding_recall": round(cand_recall / n, 4),
-        "candidate_fullmap_citation_validity": round(cand_valid / n, 4),
-        "bm25_top5_deciding_recall": round(bm25_recall / n, 4),
+        "top5_deciding_recall": {mode: round(recall[mode] / n, 4) for mode in modes},
+        "fullmap_citation_validity": {mode: round(valid[mode] / n, 4) for mode in modes},
+        "mean_retrieval_ms": {mode: round(elapsed[mode] * 1000 / n, 3) for mode in modes},
     }
     with capsys.disabled():
         print("\nretrieval report:", json.dumps(report, indent=1))
     # every deciding clause must be citable from the scoped map
-    assert cand_valid == n
+    assert all(count == n for count in valid.values())
     # scoped candidate retrieval must be at least as good as the BM25 baseline
-    assert cand_recall >= bm25_recall
+    assert recall["hybrid"] >= recall["bm25"]

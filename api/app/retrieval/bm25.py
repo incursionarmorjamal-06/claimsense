@@ -41,7 +41,7 @@ class BM25Index:
             for t, tf in counts.items():
                 self.index.setdefault(t, []).append((i, tf))
 
-    def search(self, query: str, product: str | None = None, k: int = 5) -> list[ClauseHit]:
+    def rank(self, query: str, product: str | None = None) -> list[tuple[int, float]]:
         q_terms = _tokens(query)
         scores: dict[int, float] = {}
         for term in q_terms:
@@ -55,9 +55,11 @@ class BM25Index:
                 dl = self.doc_lens[i]
                 denom = tf + self.k1 * (1 - self.b + self.b * dl / max(self.avgdl, 1e-9))
                 scores[i] = scores.get(i, 0.0) + idf * tf * (self.k1 + 1) / denom
-        ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:k]
+        return sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+
+    def search(self, query: str, product: str | None = None, k: int = 5) -> list[ClauseHit]:
         hits = []
-        for i, score in ranked:
+        for i, score in self.rank(query, product)[:k]:
             c = self.clauses[i]
             hits.append(ClauseHit(clause_id=c.clause_id, title=c.title, text=c.text, score=round(score, 4)))
         return hits

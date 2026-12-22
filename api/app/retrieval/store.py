@@ -101,10 +101,11 @@ class ClauseStore(Protocol):
 class CorpusStore:
     """In-memory store over wording files + manifest. Deterministic, offline."""
 
-    def __init__(self, wordings_dir: str | Path, manifest_path: str | Path | None = None):
+    def __init__(self, wordings_dir: str | Path, manifest_path: str | Path | None = None,
+                 *, allow_demo_default: bool = False):
         self.wordings_dir = Path(wordings_dir)
         self.entries = load_manifest(manifest_path_for(self.wordings_dir, manifest_path),
-                                     self.wordings_dir)
+                                     self.wordings_dir, allow_demo_default=allow_demo_default)
         self.rows_by_key: dict[tuple[str, str], RevisionRow] = {}
         self.clauses: dict[tuple[str, str], list[ClauseRow]] = {}
         digests = wording_digests(self.wordings_dir)

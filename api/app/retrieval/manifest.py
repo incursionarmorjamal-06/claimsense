@@ -99,16 +99,21 @@ def _parse_date(value) -> date | None:
     return date.fromisoformat(str(value))
 
 
-def load_manifest(manifest_path: str | Path, wordings_dir: str | Path) -> list[ManifestEntry]:
+def load_manifest(
+    manifest_path: str | Path, wordings_dir: str | Path, *, allow_demo_default: bool = False,
+) -> list[ManifestEntry]:
     """Load and validate the manifest against the wording files on disk.
 
     Rejects absent bindings (wording file without an entry), unknown files and
     revision mismatches — an ambiguous or stale binding must never import.
     """
     path = Path(manifest_path)
-    if not path.exists():
-        raise ManifestError(f"manifest not found: {path}")
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if not allow_demo_default:
+            raise ManifestError(f"manifest not found: {path}") from None
+        raw = default_manifest(wordings_dir)
     entries_raw = raw.get("entries")
     if not isinstance(entries_raw, list) or not entries_raw:
         raise ManifestError("manifest has no entries")

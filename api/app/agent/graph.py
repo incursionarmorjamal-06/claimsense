@@ -24,8 +24,8 @@ from api.app.guards.guardrails import budget_check, budgets, screen_evidence, va
 from api.app.retrieval import search_clauses
 from api.app.retrieval.clauses import load_clauses
 from api.app.retrieval.embed import EMBEDDING_MODEL, EmbeddingError, configured_model
-from api.app.retrieval.service import RetrievalError, retrieve, scope_for_policy
-from api.app.retrieval.store import PostgresStore
+from api.app.retrieval.service import RetrievalError, UnknownScopeError, retrieve, scope_for_policy
+from api.app.retrieval.store import CorpusStore, PostgresStore
 
 DATA_DIR = os.environ.get("DATA_DIR", "./data")
 
@@ -169,35 +169,32 @@ async def retrieve_clauses_node(state: AgentState) -> AgentState:
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "retrieve_clauses", "message": "retrieving policy clauses"})
     claim = state["claim"]
-    version = state["policy"].get("policy_version")
-    if version is not None:
-        root = Path(DATA_DIR) / "policy_wordings"
-        meaning = (
-            (root / f"{claim['product']}.md").read_text(encoding="utf-8")
-            + "\0"
-            + (root / "GENERAL.md").read_text(encoding="utf-8")
-        ).encode("utf-8")
-        if hashlib.sha256(meaning).hexdigest() != version:
-            state["stop_reason"] = "policy_wording_unavailable"
-            return state
     model = configured_model()
-    if model != EMBEDDING_MODEL:
+    offline = model == EMBEDDING_MODEL
+    query = f"{claim['product']} {claim['claim_type']} coverage exclusion settlement"
+    if offline:
+        query += f" {state.get('redacted_statement', '')[:600]}"
+    if not offline or state["policy"].get("policy_version") is not None:
         try:
             scope = scope_for_policy(state["policy"])
-            query = f"{claim['product']} {claim['claim_type']} coverage exclusion settlement"
-            result = await asyncio.to_thread(retrieve, scope, query, 8, store=PostgresStore(), model=model)
-        except (EmbeddingError, RetrievalError, KeyError):
-            state["stop_reason"] = "embedding_retrieval_unavailable"
+            if scope.product != claim["product"]:
+                raise UnknownScopeError("claim and policy products differ")
+            store = (await asyncio.to_thread(CorpusStore, Path(DATA_DIR) / "policy_wordings",
+                                             allow_demo_default=True)
+                     if offline else PostgresStore())
+            result = await asyncio.to_thread(retrieve, scope, query, store=store, model=model)
+        except (EmbeddingError, RetrievalError, KeyError, ValueError, OSError):
+            state["stop_reason"] = ("policy_wording_unavailable" if offline
+                                    else "embedding_retrieval_unavailable")
             return state
         state["retrieved"] = [dict(clause_id=row.clause_id, title=row.title, text=row.text,
                                   score=row.score, policy_version=row.policy_version,
                                   content_hash=row.content_hash) for row in result.applicable_clauses]
         state["retrieved_ids"] = {row.clause_id for row in result.applicable_clauses}
-        for hit in result.ranked_hits[:5]:
+        for hit in result.ranked_hits:
             _emit(state, "evidence", {"clause_id": hit.clause_id, "title": hit.title, "score": hit.score})
         return state
-    query = (f"{claim['product']} {claim['claim_type']} coverage exclusion settlement "
-             f"{state.get('redacted_statement', '')[:600]}")
+    # Older offline records can lack a wording revision to scope the vector search.
     hits = search_clauses(query, product=claim["product"], k=8, data_dir=DATA_DIR)
     # Always keep the full product + GENERAL clause set retrievable: answers may
     # legitimately cite any of them (GEN-2.2 order, exclusions, settlement).
