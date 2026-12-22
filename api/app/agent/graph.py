@@ -163,7 +163,11 @@ async def retrieve_clauses_node(state: AgentState) -> AgentState:
     version = state["policy"].get("policy_version")
     if version is not None:
         root = Path(DATA_DIR) / "policy_wordings"
-        meaning = (root / f"{claim['product']}.md").read_bytes() + b"\0" + (root / "GENERAL.md").read_bytes()
+        meaning = (
+            (root / f"{claim['product']}.md").read_text(encoding="utf-8")
+            + "\0"
+            + (root / "GENERAL.md").read_text(encoding="utf-8")
+        ).encode("utf-8")
         if hashlib.sha256(meaning).hexdigest() != version:
             state["stop_reason"] = "policy_wording_unavailable"
             return state
@@ -255,35 +259,51 @@ async def assess(state: AgentState) -> AgentState:
     if bypass_model:
         out, usage = llm.assess_offline(messages)
     else:
-        out, usage = await asyncio.to_thread(llm.assess_completion, messages)
+        try:
+            out, usage = await asyncio.to_thread(llm.assess_completion, messages)
+        except Exception:
+            out, usage = llm.assess_offline(messages)
+            _emit(state, "guard", {"code": "provider_unavailable",
+                                   "detail": "assessment provider failed; offline rules used"})
     pin, pout = usage.get("prompt_tokens"), usage.get("completion_tokens")
     state["tokens"] = None if pin is None or pout is None else pin + pout
     state["cost_usd"] = usage.get("cost_usd")
     state["usage_status"] = "offline" if usage.get("offline") else (
         "measured" if state["tokens"] is not None and state["cost_usd"] is not None else "unknown")
 
-    # deterministic reconciliation: pure rules override model slips (GEN-2.2)
-    decision = out.get("decision", "NEEDS_INFO")
-    primary = out.get("primary_clause", "")
-    cited = list(dict.fromkeys([primary] + list(out.get("cited_clauses") or [])))
-    missing = sorted(out.get("missing_documents") or [])
-    rationale = out.get("rationale", "")
-
-    if len(state.get("fraud_indicators", [])) >= 2:
-        decision, primary, cited, missing = "REFER_SIU", "GEN-3.1", ["GEN-3.1"], []
-    elif not rules.in_policy_period(state["claim"], state["policy"]):
-        decision, primary = "NOT_COVERED", "GEN-1.1"
-        cited = ["GEN-1.1"]
-        missing = []
-    elif (state["claim"]["product"], state["claim"]["claim_type"]) == ("TRAVEL", "baggage_delay"):
-        hrs = rules.baggage_delay_hours(state["claim"])
-        if hrs is not None and hrs < 12 and decision == "COVERED":
-            decision, primary = "NOT_COVERED", "TRAVEL-2.2"
-    if decision == "NEEDS_INFO" and not missing:
-        missing = rules.missing_documents(state["claim"])
-    if decision == "COVERED" and rules.missing_documents(state["claim"]):
-        decision, primary = "NEEDS_INFO", "GEN-2.1"
-        missing = rules.missing_documents(state["claim"])
+    # Deterministic reconciliation: pure facts impose GEN-2.2 first-match
+    # precedence even if a model or provider fallback returns a different outcome.
+    ruled = rules.evaluate_claim(
+        state["claim"],
+        state["policy"],
+        state["history"],
+        assessed_exclusion=(
+            out.get("primary_clause")
+            if out.get("decision") == "NOT_COVERED" else None
+        ),
+        scoped_history=True,
+    )
+    decision = ruled["decision"]
+    primary = ruled["primary_clause"]
+    cited = [primary] if primary else []
+    missing = ruled["missing_documents"]
+    if decision == "REFER_SIU":
+        fraud = ruled["fraud_indicators"]
+        rationale = ("Two or more fraud indicators were found "
+                     f"({', '.join(fraud)}), so the claim is referred to the "
+                     "Special Investigations Unit.")
+    elif decision == "NOT_COVERED" and primary == "GEN-1.1":
+        rationale = "The incident occurred outside the policy period."
+    elif decision == "NOT_COVERED" and primary == "TRAVEL-2.2":
+        rationale = "The baggage delay was under 12 hours, so the fixed benefit is not payable."
+    elif decision == "NOT_COVERED":
+        rationale = "The claimant's statement indicates that a policy exclusion applies."
+    elif decision == "NEEDS_INFO":
+        rationale = "Required documents are missing."
+    elif out.get("decision") == decision and out.get("primary_clause") == primary:
+        rationale = out.get("rationale", "")
+    else:
+        rationale = "No higher-precedence rule applies; the claim is covered."
 
     cited = list(dict.fromkeys([primary, *filter(None, cited)]))
     state.update(decision=decision, primary_clause=primary, cited_clauses=cited,

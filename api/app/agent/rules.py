@@ -7,6 +7,7 @@ claimant's free text needs judgement.
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 
 REQUIRED_DOCS = {
     ("MOTOR", "collision"): ["repair_estimate", "driving_licence", "registration_certificate"],
@@ -68,6 +69,35 @@ def missing_documents(claim: dict) -> list[str]:
     return [d for d in required if d not in have]
 
 
+def evaluate_claim(claim: dict, policy: dict, history: list[dict],
+                   assessed_exclusion: str | None = None,
+                   *, scoped_history: bool = False) -> dict:
+    """Apply GEN-2.2 precedence to deterministic facts and the assessed exclusion."""
+    fraud = fraud_indicators(claim, policy, history, scoped_history=scoped_history)
+    if len(fraud) >= 2:
+        return {"decision": "REFER_SIU", "primary_clause": "GEN-3.1",
+                "missing_documents": [], "fraud_indicators": fraud}
+    if not in_policy_period(claim, policy):
+        return {"decision": "NOT_COVERED", "primary_clause": "GEN-1.1",
+                "missing_documents": [], "fraud_indicators": fraud}
+    exclusion_prefix = f"{claim['product']}-4."
+    if assessed_exclusion and assessed_exclusion.startswith(exclusion_prefix):
+        return {"decision": "NOT_COVERED", "primary_clause": assessed_exclusion,
+                "missing_documents": [], "fraud_indicators": fraud}
+    if (claim["product"], claim["claim_type"]) == ("TRAVEL", "baggage_delay"):
+        hours = baggage_delay_hours(claim)
+        if hours is not None and hours < 12:
+            return {"decision": "NOT_COVERED", "primary_clause": "TRAVEL-2.2",
+                    "missing_documents": [], "fraud_indicators": fraud}
+    missing = missing_documents(claim)
+    if missing:
+        return {"decision": "NEEDS_INFO", "primary_clause": "GEN-2.1",
+                "missing_documents": missing, "fraud_indicators": fraud}
+    cover = COVER_CLAUSE.get((claim["product"], claim["claim_type"]), "")
+    return {"decision": "COVERED", "primary_clause": cover,
+            "missing_documents": [], "fraud_indicators": fraud}
+
+
 def depreciation_rate(age_years: float) -> float:
     if age_years < 1:
         return 0.0
@@ -76,6 +106,11 @@ def depreciation_rate(age_years: float) -> float:
     if age_years < 5:
         return 0.30
     return 0.50
+
+
+def nearest_rupee(value: float | int | Decimal) -> int:
+    """Round currency to the nearest rupee, with .5 rounded upwards."""
+    return int(Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def settle(claim: dict, policy: dict) -> tuple[int, list[str], str]:
@@ -96,15 +131,16 @@ def settle(claim: dict, policy: dict) -> tuple[int, list[str], str]:
         parts, labour = int(est.get("parts", 0)), int(est.get("labour", 0))
         age = float((claim.get("vehicle") or {}).get("age_years", 0))
         rate = depreciation_rate(age)
-        dep_amount = round(parts * rate)
-        gross = min(round(parts * (1 - rate)) + labour, si)
-        payout = max(0, round(gross) - ded)
+        dep_amount = nearest_rupee(parts * rate)
+        net_parts = nearest_rupee(parts * (1 - rate))
+        gross = min(net_parts + labour, si)
+        payout = max(0, nearest_rupee(gross) - ded)
         clauses = ["MOTOR-5.1"]
         if rate > 0:
             clauses.append("MOTOR-5.2")
         return payout, clauses, (
             f"parts {parts} - depreciation {rate:.0%} ({dep_amount}) + labour {labour} "
-            f"= {round(parts * (1 - rate)) + labour}, capped at IDV {si}, - deductible {ded}")
+            f"= {net_parts + labour}, capped at IDV {si}, - deductible {ded}")
 
     if ptype == "HOME":
         total = 0
@@ -117,7 +153,7 @@ def settle(claim: dict, policy: dict) -> tuple[int, list[str], str]:
                 total += amt
         total += min(jew, 50000)
         gross = min(total, si)
-        payout = max(0, round(gross) - ded)
+        payout = max(0, nearest_rupee(gross) - ded)
         clauses = ["HOME-5.1", "HOME-5.2", "HOME-5.3"]
         return payout, clauses, f"items {total} (jewellery capped 50000), sum insured {si}, - deductible {ded}"
 
@@ -127,7 +163,7 @@ def settle(claim: dict, policy: dict) -> tuple[int, list[str], str]:
         # caller only reaches settle when delay >= 12h -> fixed benefit, no deductible
         return 5000, ["TRAVEL-2.2"], "fixed baggage-delay benefit 5000, no deductible"
     gross = min(claimed, si)
-    payout = max(0, round(gross) - ded)
+    payout = max(0, nearest_rupee(gross) - ded)
     return payout, ["TRAVEL-5.1", "TRAVEL-5.2"], f"claimed {claimed} capped at {si}, - deductible {ded}"
 
 

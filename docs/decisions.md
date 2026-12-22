@@ -28,3 +28,12 @@ With no `OPENAI_API_KEY`, `assess` uses a deterministic fallback that mirrors
 GEN-2.2 (period, keyword exclusion signals, missing docs) so the stack runs in
 CI and demos without spend. Live mode is enabled only by server-side env config;
 HTTP input cannot switch it on.
+
+## ADR-4: Pure rule precedence owns the terminal decision
+The graph reconciles every model result through `evaluate_claim`: fraud referral,
+policy period, assessed exclusion or baggage-delay condition, missing documents,
+then coverage. Exclusion detection remains model judgement; the offline assessor
+uses deterministic phrase signals. Settlement uses half-up nearest-rupee
+rounding and is never negative.
+Provider failure emits `provider_unavailable` and falls back to offline assessment;
+the approved transaction boundary remains `record_decision`.
