@@ -3,8 +3,41 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
 
+from api.app.agent.rules import COVER_CLAUSE, REQUIRED_DOCS
 from api.app.contracts import GuardResult
+
+_CLAIM_FIELDS = {
+    "claim_id", "claim_version", "policy_number", "customer_id", "product",
+    "claim_type", "incident_date", "reported_date", "status", "vehicle",
+    "estimate", "claimed_amount", "documents_received", "claimant_statement",
+    "items", "trip",
+}
+_POLICY_FIELDS = {
+    "policy_number", "customer_id", "product", "inception_date", "expiry_date",
+    "sum_insured", "deductible", "currency", "policy_version",
+}
+_HISTORY_FIELDS = {"customer_id", "claim_id", "date", "type", "amount", "status"}
+_ITEM_CATEGORIES = {
+    "electronics", "furniture", "appliance", "jewellery", "furnishing", "other",
+}
+_DOCUMENT_CODES = {
+    *{code for required in REQUIRED_DOCS.values() for code in required},
+    "bank_statement", "passport_copy", "photos",
+}
+
+
+@dataclass(frozen=True)
+class ScreenedEvidence:
+    allowed: bool
+    claim: dict[str, Any]
+    policy: dict[str, Any]
+    prior_claim_count: int
+    codes: list[str]
+
 
 # PII patterns seen in generated data (customers.json stays server-side).
 PII_PATTERNS: list[tuple[str, re.Pattern]] = [
@@ -51,6 +84,187 @@ def screen_claimant_text(text: str) -> GuardResult:
             codes.append(name)
             break
     return GuardResult(allowed=True, text=redacted, codes=codes)
+
+
+def _valid_date(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def _safe_reference(value: object) -> bool:
+    if not isinstance(value, str) or not value or len(value) > 128:
+        return False
+    _, pii_codes = redact_pii(value)
+    return not pii_codes
+
+
+def _safe_version(value: object) -> bool:
+    return (
+        isinstance(value, str) and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def _nonnegative_number(value: object) -> bool:
+    return type(value) in (int, float) and value >= 0 and value != float("inf")
+
+
+def screen_evidence(claim: dict, policy: dict, history: list[dict]) -> ScreenedEvidence:
+    """Minimize MCP evidence before it can enter graph state or checkpoints."""
+    unsafe = ScreenedEvidence(False, {}, {}, 0, ["unsafe_evidence"])
+    if not isinstance(claim, dict) or not set(claim).issubset(_CLAIM_FIELDS):
+        return unsafe
+    if not isinstance(policy, dict) or not set(policy).issubset(_POLICY_FIELDS):
+        return unsafe
+    if not isinstance(history, list):
+        return unsafe
+
+    required_claim = {
+        "claim_id", "product", "claim_type", "incident_date", "reported_date",
+        "claimed_amount", "documents_received", "claimant_statement",
+    }
+    required_policy = {
+        "product", "inception_date", "expiry_date", "sum_insured", "deductible",
+    }
+    if not required_claim.issubset(claim) or not required_policy.issubset(policy):
+        return unsafe
+
+    product, claim_type = claim["product"], claim["claim_type"]
+    if not isinstance(product, str) or not isinstance(claim_type, str):
+        return unsafe
+    if (product, claim_type) not in COVER_CLAUSE or policy["product"] != product:
+        return unsafe
+    for key in ("policy_number", "customer_id"):
+        if key in claim and key in policy and claim[key] != policy[key]:
+            return unsafe
+
+    if not all(_valid_date(claim[key]) for key in ("incident_date", "reported_date")):
+        return unsafe
+    if not all(_valid_date(policy[key]) for key in ("inception_date", "expiry_date")):
+        return unsafe
+    if (type(claim["claimed_amount"]) is not int or claim["claimed_amount"] < 0
+            or type(policy["sum_insured"]) is not int or policy["sum_insured"] < 0
+            or type(policy["deductible"]) is not int or policy["deductible"] < 0):
+        return unsafe
+    if not _safe_reference(claim["claim_id"]):
+        return unsafe
+    for record in (claim, policy):
+        for key in ("policy_number", "customer_id"):
+            if key in record and (
+                not isinstance(record[key], str) or not record[key] or len(record[key]) > 128
+            ):
+                return unsafe
+        for key in ("claim_version", "policy_version"):
+            if key in record and not _safe_version(record[key]):
+                return unsafe
+    if "currency" in policy and policy["currency"] != "INR":
+        return unsafe
+
+    documents = claim["documents_received"]
+    if (not isinstance(documents, list)
+            or any(not isinstance(code, str) or code not in _DOCUMENT_CODES for code in documents)):
+        return unsafe
+
+    statement = claim["claimant_statement"]
+    if not isinstance(statement, str):
+        return unsafe
+    screened_statement = screen_claimant_text(statement)
+
+    vehicle = claim.get("vehicle")
+    if vehicle is not None:
+        if not isinstance(vehicle, dict) or not set(vehicle).issubset(
+            {"make_model", "registration", "age_years"}
+        ):
+            return unsafe
+        age = vehicle.get("age_years")
+        if age is not None and not _nonnegative_number(age):
+            return unsafe
+
+    estimate = claim.get("estimate")
+    if estimate is not None:
+        if not isinstance(estimate, dict) or not set(estimate).issubset({"parts", "labour"}):
+            return unsafe
+        if any(type(estimate.get(key, 0)) is not int or estimate.get(key, 0) < 0
+               for key in ("parts", "labour")):
+            return unsafe
+
+    items = claim.get("items", [])
+    if items is None:
+        items = []
+    if not isinstance(items, list):
+        return unsafe
+    for item in items:
+        if not isinstance(item, dict) or not set(item).issubset({"item", "category", "amount"}):
+            return unsafe
+        if (not isinstance(item.get("category"), str)
+                or item["category"] not in _ITEM_CATEGORIES
+                or type(item.get("amount")) is not int or item["amount"] < 0
+                or ("item" in item and not isinstance(item["item"], str))):
+            return unsafe
+
+    trip = claim.get("trip")
+    if trip is not None:
+        if not isinstance(trip, dict) or not set(trip).issubset(
+            {"destination", "baggage_delay_hours"}
+        ):
+            return unsafe
+        if ("destination" in trip and not isinstance(trip["destination"], str)):
+            return unsafe
+        delay = trip.get("baggage_delay_hours")
+        if delay is not None and not _nonnegative_number(delay):
+            return unsafe
+
+    try:
+        incident = date.fromisoformat(claim["incident_date"])
+        window_start = incident.replace(year=incident.year - 1)
+    except ValueError:
+        window_start = incident.replace(year=incident.year - 1, day=28)
+    customer_id = claim.get("customer_id")
+    prior_count = 0
+    for record in history:
+        if not isinstance(record, dict) or not set(record).issubset(_HISTORY_FIELDS):
+            return unsafe
+        if ("date" not in record or not _valid_date(record["date"])
+                or (record.get("customer_id") is not None
+                    and record["customer_id"] != customer_id)):
+            return unsafe
+        previous_date = date.fromisoformat(record["date"])
+        if previous_date >= incident:
+            return unsafe
+        if window_start <= previous_date:
+            prior_count += 1
+
+    claim_out: dict[str, Any] = {
+        key: claim[key] for key in (
+            "claim_id", "product", "claim_type", "incident_date",
+            "reported_date", "claimed_amount",
+        )
+    }
+    if "claim_version" in claim:
+        claim_out["claim_version"] = claim["claim_version"]
+    claim_out["documents_received"] = sorted(set(documents))
+    claim_out["claimant_statement"] = screened_statement.text
+    claim_out["vehicle"] = {"age_years": vehicle.get("age_years")} if vehicle else {}
+    claim_out["estimate"] = dict(estimate or {})
+    claim_out["items"] = [
+        {"category": item["category"], "amount": item["amount"]} for item in items
+    ]
+    claim_out["trip"] = (
+        {"baggage_delay_hours": trip["baggage_delay_hours"]}
+        if trip and "baggage_delay_hours" in trip else {}
+    )
+    policy_out = {
+        key: policy[key] for key in (
+            "product", "inception_date", "expiry_date", "sum_insured", "deductible",
+        )
+    }
+    if "policy_version" in policy:
+        policy_out["policy_version"] = policy["policy_version"]
+    return ScreenedEvidence(True, claim_out, policy_out, prior_count, screened_statement.codes)
 
 
 def validate_output(result: dict, retrieved_clause_ids: set[str],
