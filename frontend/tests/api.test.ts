@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSseParser, streamClaimEvents, type SseFrame } from "../src/api";
+import { createSseParser, streamClaimEvents, submitApproval, type SseFrame } from "../src/api";
 import {
   FakeStream, doneFrame, mockFetch, sseComment,
   sseFrame, sseResponse, statusFrame,
@@ -112,5 +112,26 @@ describe("streamClaimEvents", () => {
 
     expect(seen.filter((s) => s === "C1.3:done")).toHaveLength(1);
     expect(seen).toContain("C1.4:done");
+  });
+});
+
+describe("submitApproval", () => {
+  it("completes when recovery returns the recorded decision in a journal snapshot", async () => {
+    const claimId = "CLM-MOB-0007";
+    const threadId = "t1";
+    const paused = { seq: 173, event: "approval_required", data: { thread_id: threadId } };
+    const done = { seq: 359, event: "done", data: { thread_id: threadId, status: "recorded" } };
+    const { calls } = mockFetch((_url, init) => new Response(init?.method === "POST"
+      ? sseFrame("t1.356", "status", { thread_id: threadId })
+      : sseFrame("t1.359", "snapshot", { thread_id: threadId, watermark: 359, events: [paused, done] })));
+    const seen: string[] = [];
+
+    await expect(submitApproval(threadId, claimId, "reviewer-1", "k1", {
+      choice: "approve", expectedClaimVersion: 1, expectedProposalVersion: 1,
+    }, (ev) => seen.push(ev.event), undefined, "t1.173"))
+      .resolves.toMatchObject({ cursor: "t1.359", threadId });
+    expect(calls.map((call) => call.method)).toEqual(["POST", "GET"]);
+    expect(calls[1].headers["Last-Event-ID"]).toBeUndefined();
+    expect(seen).toEqual(["snapshot"]);
   });
 });

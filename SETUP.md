@@ -225,7 +225,9 @@ development, configure or adjust the frontend API base and proxy as needed.
 ### Inspect MCP tools
 
 Open **Dev diagnostics → MCP tools** to see the live catalog and expand each
-tool's schemas. To run calls in the standalone MCP Inspector, the local
+tool's schemas. Select **Run tool** on a read tool to see its response. Tools
+that change claim or payout state run through their approval or delivery
+workflow. To run calls in the standalone MCP Inspector, the local
 Uvicorn command above already binds the MCP endpoint to loopback. For a
 local Docker stack, start Compose with the Inspector override to publish the
 same endpoint to your machine:

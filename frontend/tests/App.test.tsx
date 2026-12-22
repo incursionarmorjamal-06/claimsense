@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
@@ -23,6 +23,7 @@ function baseRoutes(extra: (url: string, init?: RequestInit) => Response | undef
     const hit = extra(url, init);
     if (hit) return hit;
     if (url === "/api/claims") return jsonResponse([claimSummary, claim2Summary]);
+    if (url === "/api/auto-triage") return jsonResponse({ enabled: false, available: true });
     if (url === "/api/claims/C1") return jsonResponse(claimDetail);
     if (url === "/api/claims/C2") return jsonResponse(claim2Detail);
     return jsonResponse({ message: `unmocked ${url}` }, 404);
@@ -50,6 +51,40 @@ describe("App", () => {
     localStorage.setItem("claimsense_access_token", "test-token");
     localStorage.setItem("claimsense_reviewer_id", "reviewer-1");
     localStorage.setItem("claimsense_role", "reviewer");
+  });
+
+  it("enables auto-triage without opening a ticket and replays an existing proposal", async () => {
+    const { calls } = mockFetch(baseRoutes((url, init) => {
+      if (url === "/api/auto-triage" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({ enabled: true });
+        return jsonResponse({ enabled: true, available: true });
+      }
+      if (url === "/api/claims/C1") {
+        return jsonResponse({ ...claimDetail, latest_run: { thread_id: "t1", request_key: "auto-t1" } });
+      }
+      if (url === "/api/claims/C1/events?thread_id=t1") {
+        return new Response(sseFrame("t1.2", "snapshot", {
+          thread_id: "t1", watermark: 2,
+          events: [
+            { seq: 1, event: "decision", data: triageResultData({ proposal_version: 3 }) },
+            { seq: 2, event: "approval_required", data: {
+              thread_id: "t1", run_id: "r1", claim_version: 7, proposal_version: 3,
+            } },
+          ],
+        }));
+      }
+    }));
+    const user = userEvent.setup();
+    render(<App />);
+    const toggle = await screen.findByRole("checkbox", { name: "Auto-triage" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(calls.some(({ url }) => url === "/api/claims/C1")).toBe(false);
+
+    await openClaim(user);
+    expect(await screen.findByText(/Proposal v3 under review/)).toBeInTheDocument();
+    expect(calls.some(({ url }) => url === "/api/claims/C1/triage")).toBe(false);
   });
 
   it("signs a reviewer in through the JWT API and opens the claims workspace", async () => {
@@ -109,26 +144,42 @@ describe("App", () => {
     expect(localStorage.getItem("claimsense_access_token")).toBeNull();
   });
 
-  it("shows the live MCP tool catalog and schemas in the dev workspace", async () => {
+  it("runs a read MCP tool in the dev workspace and shows its result", async () => {
     localStorage.setItem("claimsense_role", "dev");
     const { calls } = mockFetch(baseRoutes((url) => url === "/api/dev/mcp/tools"
       ? jsonResponse([
         { name: "get_claim", description: "Return screened claim evidence.",
-          input_schema: { required: ["claim_id"] }, output_schema: { type: "object" } },
+          input_schema: { required: ["claim_id"] }, output_schema: { type: "object" }, runnable: true },
         { name: "record_decision", description: "Commit a reviewed decision.",
-          input_schema: { required: ["claim_id", "approval_id"] }, output_schema: null },
+          input_schema: { required: ["claim_id", "approval_id"] }, output_schema: null, runnable: false },
       ])
-      : undefined));
+      : url === "/api/dev/mcp/tools/get_claim/run"
+        ? jsonResponse({ result: { claim_id: "CLM-1", status: "open" } })
+        : undefined));
     const user = userEvent.setup();
     render(<App />);
 
     expect(await screen.findByRole("heading", { name: "MCP tools (2)" })).toBeInTheDocument();
+    const catalog = within(screen.getByRole("region", { name: "MCP tools (2)" }));
+    expect(screen.getAllByRole("region")[0]).toHaveAccessibleName("MCP tools (2)");
     expect(screen.getByText("record_decision")).toBeInTheDocument();
     await user.click(screen.getByText("get_claim"));
     expect(screen.getByText("get_claim").closest("details")).toHaveAttribute("open");
     expect(screen.getByRole("heading", { name: "Output schema" })).toBeVisible();
     expect(calls.find((call) => call.url === "/api/dev/mcp/tools")?.headers.Authorization)
       .toBe("Bearer test-token");
+    const runner = screen.getByRole("button", { name: "Run tool" });
+    expect(runner).toBeDisabled();
+    await user.type(catalog.getByLabelText("Claim ID"), "CLM-1");
+    await user.click(runner);
+    expect(await screen.findByText("Tool result")).toBeVisible();
+    expect(screen.getByText(/"status": "open"/)).toBeVisible();
+    const runCall = calls.find((call) => call.url === "/api/dev/mcp/tools/get_claim/run");
+    expect(runCall?.method).toBe("POST");
+    expect(JSON.parse(runCall?.body ?? "{}")).toEqual({ arguments: { claim_id: "CLM-1" } });
+    await user.click(screen.getByText("record_decision"));
+    expect(screen.getByText("Runs through the approval or delivery workflow.")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Run tool" })).toHaveLength(1);
   });
 
   it("lands leaders on the ROI dashboard after sign-in", async () => {
@@ -150,8 +201,8 @@ describe("App", () => {
           approvals: {},
           payouts: {},
           cost: {
-            assessed_runs: 0, total_tokens: 0, total_cost_usd: 0,
-            avg_cost_usd: null, avg_latency_ms: null, unknown_usage_runs: 0,
+            assessed_runs: 3, runs_with_cost: 1, total_tokens: 100, total_cost_usd: 0.02,
+            avg_cost_usd: 0.02, avg_latency_ms: 100,
           },
         });
       }
@@ -165,6 +216,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByRole("heading", { name: "ROI dashboard" })).toBeInTheDocument();
+    expect(screen.getByText("1 of 3 runs accounted for")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /ROI/ })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("heading", { name: "Claims workspace" })).not.toBeInTheDocument();
   });

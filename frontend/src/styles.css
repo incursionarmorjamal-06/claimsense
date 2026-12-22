@@ -347,9 +347,15 @@ h3 { font-size: 16px; line-height: 1.35; }
 }
 
 .page-subtitle { margin-top: 7px; color: var(--muted); font-size: 13px; }
+.queue-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 18px;
+}
+
 .queue-summary {
   display: grid;
-  min-width: 146px;
   gap: 1px;
   padding: 10px 14px;
   border: 1px solid var(--line);
@@ -357,8 +363,8 @@ h3 { font-size: 16px; line-height: 1.35; }
   background: var(--paper);
 }
 
-.queue-summary span, .claim-facts span { color: var(--muted); font-size: 11px; }
-.queue-summary strong { font-size: 22px; line-height: 1.2; }
+.queue-summary dt, .claim-facts span { color: var(--muted); font-size: 11px; }
+.queue-summary dd { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.2; }
 
 .workspace-grid {
   display: grid;
@@ -778,8 +784,8 @@ h3 { font-size: 16px; line-height: 1.35; }
   .topbar-actions { gap: 0; }
   .signout-button { padding: 6px 8px; font-size: 10px; }
   .page-heading { align-items: stretch; flex-direction: column; gap: 13px; margin-bottom: 15px; }
-  .queue-summary { min-width: 0; grid-template-columns: 1fr auto; align-items: center; }
-  .queue-summary strong { font-size: 18px; }
+  .queue-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .queue-summary dd { font-size: 18px; }
   .workspace-grid { gap: 12px; }
   .panel-heading { padding: 13px; }
   .claim-list { grid-template-columns: 1fr; padding: 5px; }
@@ -841,6 +847,8 @@ h3 { font-size: 16px; line-height: 1.35; }
 .mcp-tools summary code { font-weight: 700; }
 .mcp-tools summary span { display: block; margin: 4px 0 0 17px; }
 .mcp-tools h4 { margin: 12px 0 0; }
+.mcp-tool-runner { margin-top: 14px; }
+.mcp-tool-runner .claim-actions { align-items: end; }
 .diagnostic-field { min-width: 0; }
 .diagnostic-json {
   max-height: 520px;

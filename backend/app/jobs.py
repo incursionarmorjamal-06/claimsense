@@ -8,6 +8,8 @@ from typing import Any
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from backend.app.observability import triage_redis_span
+
 INSERT_JOB = """INSERT INTO triage_jobs (thread_id, kind, payload, resume_checkpoint)
                 VALUES (%s, %s, %s, %s)"""
 
@@ -50,7 +52,7 @@ async def dispatch_batch(publish: Callable[[int], Awaitable[None]], *,
     failure: Exception | None = None
     async with await _connect() as db:
         rows = await (await db.execute(
-            """SELECT job_id FROM triage_jobs
+            """SELECT job_id, thread_id FROM triage_jobs
                WHERE (status='pending' OR
                       (status='leased' AND lease_until <= clock_timestamp()))
                  AND (published_at IS NULL OR
@@ -59,9 +61,10 @@ async def dispatch_batch(publish: Callable[[int], Awaitable[None]], *,
                FOR UPDATE SKIP LOCKED LIMIT 16""",
             (retry_seconds,),
         )).fetchall()
-        for (job_id,) in rows:
+        for job_id, thread_id in rows:
             try:
-                await publish(job_id)
+                with triage_redis_span(thread_id, "publish"):
+                    await publish(job_id)
             except Exception as exc:
                 failure = exc
             await db.execute(

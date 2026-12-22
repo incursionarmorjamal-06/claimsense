@@ -15,12 +15,20 @@ from psycopg import AsyncConnection
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
-from backend.app import jobs
+from backend.app import auto_triage, jobs
 from backend.app.agent.graph import McpClient, build_graph, new_thread_id
 from backend.app.approval.postgres import stage_approval
 from backend.app.approval.service import ReviewError
 from backend.app.auth import AuthReviewer, can_access_claims, get_current_reviewer
-from backend.app.contracts import ApprovalIn, ClaimDetail, ClaimSummary, TriageResult, TriageStatus
+from backend.app.contracts import (
+    ApprovalIn,
+    AutoTriageIn,
+    ClaimDetail,
+    ClaimRun,
+    ClaimSummary,
+    TriageResult,
+    TriageStatus,
+)
 from backend.app.guards.guardrails import screen_claimant_text
 from backend.app.observability import RunStatus, start_run_trace
 
@@ -155,6 +163,27 @@ async def list_claims(request: Request):
     ) for r in rows]
 
 
+@router.get("/auto-triage")
+async def get_auto_triage(request: Request):
+    reviewer = await get_current_reviewer(request)
+    if not can_access_claims(reviewer.role):
+        raise HTTPException(403, "claims access required")
+    available = jobs.execution_mode() == "queue"
+    return {"enabled": available and await auto_triage.is_enabled(reviewer.reviewer_id),
+            "available": available}
+
+
+@router.post("/auto-triage")
+async def update_auto_triage(request: Request, body: AutoTriageIn):
+    reviewer = await get_current_reviewer(request)
+    if not can_access_claims(reviewer.role):
+        raise HTTPException(403, "claims access required")
+    if jobs.execution_mode() != "queue":
+        raise HTTPException(409, "auto-triage requires the agent worker")
+    await auto_triage.set_enabled(reviewer.reviewer_id, body.enabled)
+    return {"enabled": body.enabled, "available": True}
+
+
 @router.get("/claims/{claim_id}", response_model=ClaimDetail)
 async def get_claim(claim_id: str, request: Request):
     reviewer = await get_current_reviewer(request)
@@ -167,7 +196,14 @@ async def get_claim(claim_id: str, request: Request):
     g = screen_claimant_text(claim.get("claimant_statement", ""))
     claim_version = await _claim_contract_version(claim_id, _source_fingerprint(claim))
     statuses = await _display_claim_statuses({claim_id: claim["status"]})
+    latest_run = None
+    if jobs.execution_mode() == "queue":
+        async with await _journal() as db:
+            run = await auto_triage.latest_run(db, claim_id)
+        if run:
+            latest_run = ClaimRun(thread_id=run[0], request_key=run[1])
     return ClaimDetail(
+        latest_run=latest_run,
         **{k: claim.get(k) for k in
            ("claim_id", "product", "claim_type", "claimed_amount",
             "incident_date", "reported_date")},
@@ -579,11 +615,20 @@ async def triage_stream(claim_id: str, request: Request, idempotency_key: str = 
     _require_claim_access(reviewer, claim_id)
     queued = jobs.execution_mode() == "queue"
     async with await _journal() as db:
+        if queued:
+            await auto_triage.lock_starts(db)
+            existing = await (await db.execute(
+                "SELECT 1 FROM triage_starts WHERE claim_id=%s AND request_key=%s",
+                (claim_id, idempotency_key),
+            )).fetchone()
+            if not existing and await auto_triage.latest_run(db, claim_id, active_only=True):
+                raise HTTPException(409, "triage already in progress")
         thread_id = new_thread_id()
         created = (await db.execute(
-            """INSERT INTO triage_starts (claim_id, request_key, thread_id)
-               VALUES (%s,%s,%s) ON CONFLICT (claim_id, request_key) DO NOTHING""",
-            (claim_id, idempotency_key, thread_id),
+            """INSERT INTO triage_starts (claim_id, request_key, thread_id, source_version)
+               VALUES (%s,%s,%s,(SELECT claim_version FROM claims WHERE claim_id=%s))
+               ON CONFLICT (claim_id, request_key) DO NOTHING""",
+            (claim_id, idempotency_key, thread_id, claim_id),
         )).rowcount
         if not created:
             existing = await (await db.execute(

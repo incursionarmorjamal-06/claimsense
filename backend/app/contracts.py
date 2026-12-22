@@ -78,7 +78,17 @@ class ClaimSummary(BaseModel):
     status: str
 
 
+class AutoTriageIn(BaseModel):
+    enabled: bool = Field(strict=True)
+
+
+class ClaimRun(BaseModel):
+    thread_id: str
+    request_key: str
+
+
 class ClaimDetail(ClaimSummary):
+    latest_run: ClaimRun | None = None
     claim_version: int | None = Field(default=None, gt=0, strict=True)
     policy_number: str
     documents_received: list[str] = []

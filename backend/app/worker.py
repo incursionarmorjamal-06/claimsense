@@ -5,16 +5,18 @@ import asyncio
 import logging
 import os
 import socket
+from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
 from redis.asyncio import Redis
 
-from backend.app import jobs
+from backend.app import auto_triage, jobs
 from backend.app.agent.graph import build_graph
+from backend.app.observability import triage_redis_span
 from backend.app.persistence.checkpointer import postgres_checkpointer
 from backend.app.persistence.runtime import production_mode
 from backend.app.routes import triage
@@ -89,6 +91,11 @@ async def _run_job(graph, job: dict[str, Any], worker_id: str, lock) -> None:
         if await tick() == "cancel":
             await finish([("done", triage._halted_done_payload(claim_id or "", thread_id))])
             return
+        if isinstance(initial, dict) and not await auto_triage.can_start(lock, thread_id):
+            halted = triage._halted_done_payload(claim_id or "", thread_id)
+            halted["stop_reason"] = "auto_triage_ineligible"
+            await finish([("done", halted)])
+            return
         verdict = await triage._execute(
             graph, thread_id, initial, tick=tick, claim_id=claim_id, finish=finish,
             checkpoint_only=checkpoint_only,
@@ -117,15 +124,21 @@ async def _run_job(graph, job: dict[str, Any], worker_id: str, lock) -> None:
         await asyncio.gather(execution, renewal, return_exceptions=True)
 
 
-async def _handle(graph, worker_id: str, job_id: int) -> bool:
+async def _handle(
+    graph, worker_id: str, job_id: int, *, thread_id: str | None = None,
+    pickup_source: Literal["read", "reclaim"] | None = None,
+) -> bool:
     # Closing this separate session releases the advisory lock on any exit.
     # Autocommit keeps the session from holding an idle transaction.
     async with await jobs._connect() as lock:
         await lock.set_autocommit(True)
-        state = await jobs.try_lock_thread(lock, job_id)
-        if state != "locked":
-            return state == "settled"
-        job = await jobs.claim_next(worker_id, LEASE_SECONDS, job_id=job_id)
+        pickup = (triage_redis_span(thread_id, "pickup", source=pickup_source)
+                  if thread_id is not None else nullcontext())
+        with pickup:
+            state = await jobs.try_lock_thread(lock, job_id)
+            if state != "locked":
+                return state == "settled"
+            job = await jobs.claim_next(worker_id, LEASE_SECONDS, job_id=job_id)
         if job is None:
             return False
         try:
@@ -158,14 +171,33 @@ async def _relay(stream: TriageStream) -> None:
             await asyncio.sleep(POLL_SECONDS)
 
 
+async def _schedule() -> None:
+    while True:
+        try:
+            await auto_triage.schedule()
+        except Exception as exc:
+            logger.warning("auto-triage scheduler unavailable (%s)", type(exc).__name__)
+        await asyncio.sleep(2)
+
+
 async def _consume(graph, stream: TriageStream, worker_id: str) -> None:
     while True:
         _heartbeat()
         try:
             await stream.ensure_group()
-            async for message_id, job_id in stream.deliver(LEASE_SECONDS * 1000):
-                if job_id is None or await _handle(graph, worker_id, job_id):
+            async for message_id, job_id, source in stream.deliver(LEASE_SECONDS * 1000):
+                if job_id is None:
                     await stream.acknowledge(message_id)
+                    continue
+                async with await jobs._connect() as db:
+                    row = await (await db.execute(
+                        "SELECT thread_id FROM triage_jobs WHERE job_id=%s", (job_id,),
+                    )).fetchone()
+                if row is None:
+                    await stream.acknowledge(message_id)
+                elif await _handle(graph, worker_id, job_id, thread_id=row[0], pickup_source=source):
+                    with triage_redis_span(row[0], "ack", source=source):
+                        await stream.acknowledge(message_id)
         except Exception as exc:
             logger.warning("triage consumer unavailable (%s)", type(exc).__name__)
             await asyncio.sleep(2)
@@ -205,14 +237,19 @@ async def main() -> None:
         graph = build_graph(checkpointer=saver, reserve_assessment=jobs.reserve_assessment)
         redis_url = os.environ.get("AGENT_REDIS_URL")
         if not redis_url:
-            await _poll_postgres(graph, worker_id)
+            async with asyncio.TaskGroup() as group:
+                group.create_task(_schedule())
+                for slot in range(auto_triage.CONCURRENCY):
+                    group.create_task(_poll_postgres(graph, f"{worker_id}-{slot}"))
             return
         async with Redis.from_url(redis_url, decode_responses=True,
                                   socket_connect_timeout=2, socket_timeout=3) as redis:
-            stream = TriageStream(redis, worker_id)
             async with asyncio.TaskGroup() as group:
-                group.create_task(_relay(stream))
-                group.create_task(_consume(graph, stream, worker_id))
+                group.create_task(_schedule())
+                group.create_task(_relay(TriageStream(redis, worker_id)))
+                for slot in range(auto_triage.CONCURRENCY):
+                    consumer = f"{worker_id}-{slot}"
+                    group.create_task(_consume(graph, TriageStream(redis, consumer), consumer))
 
 
 if __name__ == "__main__":

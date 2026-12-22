@@ -8,7 +8,7 @@ import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from backend.app import jobs
+from backend.app import auto_triage, jobs
 from db.migrate import migrate
 
 
@@ -36,6 +36,53 @@ def _start(database_url, thread_id="t-1", claim_id="C1"):
             "INSERT INTO triage_starts (claim_id, request_key, thread_id) VALUES (%s,%s,%s)",
             (claim_id, f"key-{thread_id}", thread_id),
         )
+
+
+def test_auto_triage_schedules_authorized_backlog_and_new_claims_without_duplicates(postgres_url):
+    async def run():
+        async with await jobs._connect() as db:
+            await db.execute(
+                """INSERT INTO reviewers (reviewer_id,password_hash,organization,role,claim_ids)
+                   VALUES ('handler','fixture','test','reviewer',ARRAY['C1','C2','C3','C4','C5'])"""
+            )
+            await db.execute(
+                """INSERT INTO claims (claim_id,claim_version,status) VALUES
+                   ('C0','v1','open'), ('C1','v1','open'), ('C2','v1','open'),
+                   ('C3','v1','approved'), ('C4','v1','open')"""
+            )
+        await auto_triage.schedule()
+        async with await jobs._connect() as db:
+            assert await auto_triage.latest_run(db, "C1") is None
+
+        await auto_triage.set_enabled("handler", True)
+        await asyncio.gather(auto_triage.schedule(), auto_triage.schedule())
+        first = await jobs.claim_next("worker-one")
+        second = await jobs.claim_next("worker-two")
+        assert first is not None and second is not None
+        assert {first["payload"]["input"]["claim_id"], second["payload"]["input"]["claim_id"]} == {
+            "C1", "C2",
+        }
+        assert await jobs.claim_next("worker-three") is None
+        await jobs.complete(first["job_id"], "worker-one")
+        await jobs.complete(second["job_id"], "worker-two")
+
+        async with await jobs._connect() as db:
+            await db.execute("INSERT INTO claims (claim_id,claim_version) VALUES ('C5','v1')")
+        await auto_triage.schedule()
+        async with await jobs._connect() as db:
+            scheduled = await (await db.execute(
+                "SELECT claim_id FROM triage_starts WHERE automatic ORDER BY claim_id"
+            )).fetchall()
+            assert scheduled == [("C1",), ("C2",), ("C4",), ("C5",)]
+            run = await auto_triage.latest_run(db, "C5")
+            assert run is not None
+            assert await auto_triage.can_start(db, run[0])
+
+        await auto_triage.set_enabled("handler", False)
+        async with await jobs._connect() as db:
+            assert not await auto_triage.can_start(db, run[0])
+
+    asyncio.run(run())
 
 
 def test_enqueue_claim_complete_cycle(postgres_url):
@@ -282,7 +329,7 @@ def test_stream_replays_job_after_checkpoint_without_repeating_approval(postgres
         monkeypatch.setattr(worker, "_finish", finish)
         replacement_worker = triage_stream.TriageStream(redis, "replacement")
         [pending] = [entry async for entry in replacement_worker.deliver(0)]
-        assert pending == resume
+        assert pending == (*resume[:2], "reclaim")
         assert await worker._handle(graph, "replacement", pending[1])
         await replacement_worker.acknowledge(pending[0])
         # A second delivery after durable completion must also be acknowledged.

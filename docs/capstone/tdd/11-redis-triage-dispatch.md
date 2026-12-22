@@ -97,3 +97,24 @@ baseline calibration supply the requirements for this change.
 
 Apply migration `012_redis_triage.sql` before launching the updated API and
 worker. The local Compose bootstrap applies migrations automatically.
+
+## Approved automatic scheduling and tracing
+
+Jamal approved server-side auto-triage for the enabled reviewer's authorized
+queue, a two-run concurrency limit, duplicate-start protection, and Redis
+observations on the LangGraph run trace.
+
+Migration `013_auto_triage.sql` adds the account-level preference and records
+the source version of each new start. While enabled, the worker schedules open
+claims from PostgreSQL, including later arrivals. It admits up to two automatic
+starts at once and runs two stream consumers per worker process. Admission
+shares a transaction lock with manual starts and preference changes. An older
+unversioned start counts as a prior attempt. The worker rechecks version, claim
+status, and access before starting an automatic job. The existing approval
+interrupt still requires an authorized reviewer. The claim detail can reopen
+the latest run for the current claim version.
+
+Langfuse records `triage.redis.publish`, `triage.redis.pickup` (including reclaim),
+and `triage.redis.ack` under the same opaque trace ID as the run. Redis messages
+continue to contain only the job ID. Acknowledgment follows committed run state.
+After upgrading, enable the account-level preference from the Claims workspace.

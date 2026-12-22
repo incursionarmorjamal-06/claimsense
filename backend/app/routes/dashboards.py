@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from psycopg import AsyncConnection
+from pydantic import BaseModel
 
 from backend.app import jobs
 from backend.app.auth import AuthReviewer, can_debug_runs, can_view_roi, get_current_reviewer
@@ -16,6 +17,20 @@ from backend.app.routes.triage import _mcp_read, run_active
 router = APIRouter(tags=["dashboards"])
 
 _MAX_DIAGNOSTIC_EVENTS = 20
+_MCP_LIST_TOOLS = frozenset({"list_claims", "list_open_claims"})
+_MCP_CLAIM_TOOLS = frozenset({"get_claim", "get_policy", "get_claim_history"})
+_PRE_ASSESSMENT_STOP_REASONS = {
+    "assessment_budget_unavailable",
+    "attempt_marker_not_persisted",
+    "completion_token_budget_exceeded",
+    "context_budget_exceeded",
+    "cost_budget_exceeded",
+    "embedding_retrieval_unavailable",
+    "invalid_model_configuration",
+    "policy_wording_unavailable",
+    "price_unknown",
+    "prompt_token_budget_exceeded",
+}
 
 
 async def _journal() -> AsyncConnection:
@@ -50,9 +65,42 @@ async def mcp_tools(request: Request):
             "description": tool.description,
             "input_schema": tool.inputSchema,
             "output_schema": tool.outputSchema,
+            "runnable": tool.name in _MCP_LIST_TOOLS or tool.name in _MCP_CLAIM_TOOLS,
         }
         for tool in tools
     ]
+
+
+class McpToolCall(BaseModel):
+    arguments: dict[str, Any]
+
+
+@router.post("/dev/mcp/tools/{tool_name}/run")
+async def run_mcp_tool(tool_name: str, call: McpToolCall, request: Request):
+    reviewer = await require_debug(request)
+    if tool_name in _MCP_CLAIM_TOOLS:
+        claim_id = call.arguments.get("claim_id")
+        if set(call.arguments) != {"claim_id"} or not isinstance(claim_id, str) or not claim_id.strip():
+            raise HTTPException(422, "Enter a claim_id string.")
+        if claim_id not in reviewer.claim_ids:
+            raise HTTPException(403, "Claim access required.")
+    elif tool_name in _MCP_LIST_TOOLS:
+        if call.arguments:
+            raise HTTPException(422, "This tool takes no arguments.")
+    else:
+        raise HTTPException(403, "This tool requires the approval or delivery workflow.")
+
+    try:
+        async with asyncio.timeout(10):
+            result = await _mcp_read.call(tool_name, call.arguments)
+    except TimeoutError:
+        raise HTTPException(504, "The MCP tool timed out.") from None
+    except Exception:
+        raise HTTPException(502, "The MCP tool could not complete the call.") from None
+
+    if tool_name in _MCP_LIST_TOOLS and reviewer.role != "admin":
+        result = [row for row in result if row.get("claim_id") in reviewer.claim_ids]
+    return {"result": result}
 
 
 def _jsonable(value: Any) -> Any:
@@ -142,6 +190,7 @@ async def _cost_metrics(db: AsyncConnection) -> dict[str, Any]:
     assessed = len(rows)
     total_tokens = 0
     total_cost = 0.0
+    runs_with_cost = 0
     total_latency = 0
     measured_latency = 0
     unknown_usage = 0
@@ -153,6 +202,13 @@ async def _cost_metrics(db: AsyncConnection) -> dict[str, Any]:
         cost = payload.get("cost_usd")
         if isinstance(cost, (int, float)):
             total_cost += float(cost)
+            runs_with_cost += 1
+        elif (
+            payload.get("status") == "halted"
+            and payload.get("stop_reason") in _PRE_ASSESSMENT_STOP_REASONS
+        ):
+            # These runs stopped before sending an assessment request, so their assessment cost is zero.
+            runs_with_cost += 1
         elif payload.get("usage_status") == "unknown":
             unknown_usage += 1
         latency = payload.get("latency_ms")
@@ -161,9 +217,10 @@ async def _cost_metrics(db: AsyncConnection) -> dict[str, Any]:
             measured_latency += 1
     return {
         "assessed_runs": assessed,
+        "runs_with_cost": runs_with_cost,
         "total_tokens": total_tokens,
         "total_cost_usd": round(total_cost, 6),
-        "avg_cost_usd": round(total_cost / assessed, 6) if assessed else None,
+        "avg_cost_usd": round(total_cost / runs_with_cost, 6) if runs_with_cost else None,
         "avg_latency_ms": round(total_latency / measured_latency) if measured_latency else None,
         "unknown_usage_runs": unknown_usage,
     }

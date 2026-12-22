@@ -133,7 +133,11 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [autoTriage, setAutoTriageEnabled] = useState<boolean>(getAutoTriage);
+  const [autoTriage, setAutoTriageEnabled] = useState(false);
+  const [autoTriageAvailable, setAutoTriageAvailable] = useState(false);
+  const [autoTriageSaving, setAutoTriageSaving] = useState(false);
+  const [autoTriageError, setAutoTriageError] = useState("");
+  const autoTriageRequest = useRef<AbortController | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const runRef = useRef<RunRef>({ claimId: "", threadId: null, runId: null, cursor: "", cancellation: null });
@@ -142,9 +146,31 @@ export default function App() {
   const selectedIdRef = useRef<string | null>(null);
   const triageLock = useRef(false);
   const submitLock = useRef(false);
-  const autoStartRef = useRef(false);
 
   const claimsVisible = (role === "reviewer" || role === "admin") && view === "claims";
+
+  useEffect(() => {
+    setAutoTriageEnabled(false);
+    setAutoTriageAvailable(false);
+    setAutoTriageSaving(false);
+    setAutoTriageError("");
+    if (!claimsVisible || !reviewerId || !getStoredToken()) return;
+    const controller = new AbortController();
+    autoTriageRequest.current = controller;
+    getAutoTriage(reviewerId, controller.signal)
+      .then(({ enabled, available }) => {
+        if (controller.signal.aborted) return;
+        setAutoTriageEnabled(enabled);
+        setAutoTriageAvailable(available);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setAutoTriageError("Auto-triage status unavailable.");
+      });
+    return () => {
+      autoTriageRequest.current = null;
+      controller.abort();
+    };
+  }, [claimsVisible, reviewerId]);
 
   useEffect(() => {
     let active = true;
@@ -265,7 +291,7 @@ export default function App() {
         : current);
       announce("Cancel request failed.");
     });
-  }, [announce]);
+  }, [announce, reviewerId]);
 
   /** Apply one SSE event. Frames from a previously selected claim are dropped. */
   const handleEvent = useCallback(function applyEvent(ev: StreamEvent) {
@@ -406,7 +432,6 @@ export default function App() {
       if (gen !== genRef.current) return;
       setSelected(detail);
       if (previous) {
-        autoStartRef.current = false;
         setNote(previous.note);
         setEditAmount(previous.editAmount);
         if (previous.run.threadId) {
@@ -416,8 +441,12 @@ export default function App() {
           announce(`Reconnecting to triage for ${id}.`);
           attachStart(id, previous.run.requestKey, gen, controller.signal);
         }
+      } else if (detail.latest_run) {
+        runRef.current.threadId = detail.latest_run.thread_id;
+        runRef.current.runId = detail.latest_run.thread_id;
+        runRef.current.requestKey = detail.latest_run.request_key;
+        reloadSnapshot(id, gen, controller.signal);
       } else {
-        autoStartRef.current = autoTriage;
         setPhase("idle");
         announce(`Opened claim ${id}.`);
       }
@@ -449,18 +478,21 @@ export default function App() {
     attachStart(claimId, requestKey, gen, ac.signal);
   };
 
-  // Auto-triage: openClaim arms autoStartRef for a fresh claim; once the
-  // detail has loaded and the workspace is idle, start the run once.
-  useEffect(() => {
-    if (!autoStartRef.current || !selected || phase !== "idle") return;
-    autoStartRef.current = false;
-    runTriage();
-  });
-
-  const toggleAutoTriage = (enabled: boolean) => {
-    setAutoTriageEnabled(enabled);
-    setAutoTriage(enabled);
-    announce(enabled ? "Auto-triage enabled." : "Auto-triage disabled.");
+  const toggleAutoTriage = async (enabled: boolean) => {
+    const controller = autoTriageRequest.current;
+    if (!reviewerId || !controller || autoTriageSaving) return;
+    setAutoTriageSaving(true);
+    setAutoTriageError("");
+    try {
+      await setAutoTriage(reviewerId, enabled, controller.signal);
+      if (controller.signal.aborted) return;
+      setAutoTriageEnabled(enabled);
+      announce(enabled ? "Auto-triage enabled." : "Auto-triage disabled.");
+    } catch {
+      if (!controller.signal.aborted) setAutoTriageError("Could not update auto-triage.");
+    } finally {
+      if (!controller.signal.aborted) setAutoTriageSaving(false);
+    }
   };
 
   const attachStart = (claimId: string, requestKey: string, gen: number, signal: AbortSignal) => {
@@ -484,17 +516,30 @@ export default function App() {
             (ev) => { if (gen === genRef.current) handleEvent(ev); }, signal, run.cursor);
         }
       })
-      .catch((e) => {
+      .catch(async (e) => {
         if (signal.aborted || gen !== genRef.current) return;
         triageLock.current = false;
         runRef.current.cancellation = null;
         if (e instanceof ApiError && e.status === 409) {
-          reloadSnapshot(claimId, gen, signal);
-        } else {
-          setError(String(e));
-          setPhase("error");
-          announce("Triage failed to start.");
+          try {
+            const detail = await getClaim(claimId, reviewerId ?? "");
+            if (signal.aborted || gen !== genRef.current) return;
+            if (detail.latest_run) {
+              setSelected(detail);
+              runRef.current.threadId = detail.latest_run.thread_id;
+              runRef.current.runId = detail.latest_run.thread_id;
+              runRef.current.requestKey = detail.latest_run.request_key;
+              reloadSnapshot(claimId, gen, signal);
+              return;
+            }
+          } catch (reloadError) {
+            e = reloadError;
+          }
         }
+        if (signal.aborted || gen !== genRef.current) return;
+        setError(String(e));
+        setPhase("error");
+        announce("Triage failed to start.");
       });
   };
 
@@ -642,6 +687,12 @@ export default function App() {
   const availableStatuses = new Set(claims.map((claim) => claim.status).filter(Boolean));
   if (statusFilter !== "all") availableStatuses.add(statusFilter);
   const statusOptions = [...availableStatuses].sort();
+  const queueCounts = [
+    { label: "Claims in queue", count: claims.length },
+    { label: "Open", count: claims.filter(({ status }) => status === "open").length },
+    { label: "Awaiting approval", count: claims.filter(({ status }) => status === "approval_required").length },
+    { label: "Needs information", count: claims.filter(({ status }) => status === "needs_info").length },
+  ];
   const normalizedQuery = queueQuery.trim().toLocaleLowerCase();
   const visibleClaims = claims.filter((claim) => {
     const matchesQuery = [claim.claim_id, claim.product, claim.claim_type, claim.status, formatStatus(claim.status)]
@@ -863,10 +914,12 @@ export default function App() {
               <input
                 type="checkbox"
                 checked={autoTriage}
+                disabled={!autoTriageAvailable || autoTriageSaving}
                 onChange={(e) => toggleAutoTriage(e.target.checked)}
               />
               Auto-triage
             </label>
+            {autoTriageError && <span role="status">{autoTriageError}</span>}
             <button type="button" className="signout-button" onClick={signOut}>Sign out</button>
           </div>
         </header>
@@ -878,11 +931,16 @@ export default function App() {
               <h1>Claims workspace</h1>
               <p className="page-subtitle">Review claim evidence, triage recommendations, and proposed decisions.</p>
             </div>
-            <div className="queue-summary" aria-label={`${claims.length} claims in queue`}>
-              <span>Claims in queue</span>
-              <strong>{claims.length}</strong>
-            </div>
           </header>
+
+          <dl className="queue-stats" aria-label="Claims queue counts">
+            {queueCounts.map(({ label, count }) => (
+              <div key={label} className="queue-summary">
+                <dt>{label}</dt>
+                <dd>{queueLoading || queueError ? "—" : count}</dd>
+              </div>
+            ))}
+          </dl>
 
           <div className="workspace-grid">
             <section className="queue-panel" aria-labelledby="queue-title">
