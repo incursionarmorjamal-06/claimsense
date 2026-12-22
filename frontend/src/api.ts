@@ -1,5 +1,38 @@
 export type Decision = "COVERED" | "NOT_COVERED" | "NEEDS_INFO" | "REFER_SIU";
 
+export interface CitationSnapshot {
+  clause_id: string;
+  policy_version: string | null;
+  content_hash: string | null;
+  title: string;
+  text: string;
+  score: number;
+}
+
+export interface TriageResult {
+  claim_id: string;
+  claim_version?: number | null;
+  run_id?: string | null;
+  thread_id: string;
+  proposal_version?: number | null;
+  decision: Decision | string;
+  payout_amount: number;
+  primary_clause: string;
+  cited_clauses: string[];
+  citation_snapshots?: CitationSnapshot[];
+  missing_documents: string[];
+  fraud_indicators: string[];
+  rationale: string;
+  status: string;
+  stop_reason: string | null;
+  tokens: number | null;
+  cost_usd: number | null;
+  usage_status: "offline" | "measured" | "unknown";
+  latency_ms?: number;
+  action_id?: string | null;
+  delivery_state?: string | null;
+}
+
 export interface ClaimSummary {
   claim_id: string;
   product: string;
@@ -8,6 +41,7 @@ export interface ClaimSummary {
   incident_date: string;
   reported_date: string;
   status: string;
+  claim_version?: number | null;
 }
 
 export interface ClaimDetail extends ClaimSummary {
@@ -15,28 +49,10 @@ export interface ClaimDetail extends ClaimSummary {
   documents_received: string[];
   claimant_statement: string;
   vehicle?: Record<string, unknown>;
-  estimate?: { parts: number; labour: number };
-  items?: { item: string; category: string; amount: number }[];
+  estimate?: { parts?: number; labour?: number } | Record<string, unknown>;
+  items?: { item?: string; category?: string; amount?: number }[];
   trip?: Record<string, unknown>;
   policy?: Record<string, unknown>;
-}
-
-export interface TriageResult {
-  claim_id: string;
-  decision: Decision;
-  payout_amount: number;
-  primary_clause: string;
-  cited_clauses: string[];
-  missing_documents: string[];
-  fraud_indicators: string[];
-  rationale: string;
-  status: string;
-  stop_reason: string | null;
-  thread_id: string;
-  tokens: number | null;
-  cost_usd: number | null;
-  usage_status: "offline" | "measured" | "unknown";
-  latency_ms: number;
 }
 
 export interface StreamEvent {
@@ -51,96 +67,379 @@ export interface ReplaySnapshot {
   events: { seq: number; event: string; data: StreamEvent["data"] }[];
 }
 
+export interface ApprovalInput {
+  choice: "approve" | "edit" | "reject";
+  expectedClaimVersion: number;
+  expectedProposalVersion: number;
+  note?: string;
+  payoutOverride?: number | null;
+}
+
+export interface StreamResult {
+  cursor: string;
+  threadId: string | null;
+  runId: string | null;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public code?: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 const API = "/api";
+const TERMINAL_EVENTS = new Set(["done", "error", "approval_required"]);
+const MAX_ATTEMPTS = 5;
+const RETRY_DELAY_MS = 300;
 
-export async function listClaims(): Promise<ClaimSummary[]> {
-  const r = await fetch(`${API}/claims`);
-  if (!r.ok) throw new Error(`GET /claims failed: ${r.status}`);
-  return r.json();
+// ----------------------------- SSE parsing -----------------------------
+
+export interface SseFrame {
+  id: string | null;
+  event: string;
+  data: string;
 }
 
-export async function getClaim(id: string): Promise<ClaimDetail> {
-  const r = await fetch(`${API}/claims/${id}`);
-  if (!r.ok) throw new Error(`GET /claims/${id} failed: ${r.status}`);
-  return r.json();
-}
+/** Incremental SSE parser. Handles arbitrary byte boundaries, CRLF/CR/LF
+ *  line endings, comment lines, and multi-line data fields. */
+export function createSseParser(onFrame: (frame: SseFrame) => void) {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let dataLines: string[] = [];
+  let eventType = "message";
+  let eventId: string | null = null;
+  let hasData = false;
 
-/** Read a stream and reconnect by cursor if the transport drops. */
-async function streamEvents(
-  url: string,
-  body: unknown | null,
-  requestKey: string,
-  claimId: string,
-  onEvent: (ev: StreamEvent) => void,
-  signal?: AbortSignal,
-  threadId?: string,
-  after = "",
-  reviewerId?: string,
-): Promise<void> {
-  let cursor = after;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const reconnect = attempt > 0 && !!threadId;
-    if (attempt > 0 && !reconnect && body) throw new Error("Review status unavailable");
-    let finished = false;
-    try {
-      const res = await fetch(reconnect ? `${API}/claims/${claimId}/events/${threadId}` : url, {
-        method: reconnect ? "GET" : "POST",
-        headers: { "Content-Type": "application/json", Accept: "text/event-stream",
-          "Idempotency-Key": requestKey,
-          ...(reviewerId ? { "X-Reviewer-ID": reviewerId } : {}),
-          ...(cursor ? { "Last-Event-ID": cursor } : {}) },
-        body: !reconnect && body ? JSON.stringify(body) : undefined,
-        signal,
-      });
-      if (!res.ok || !res.body) {
-        const error = new Error(`request failed: ${res.status}`);
-        if (res.status >= 400 && res.status < 500) throw Object.assign(error, { permanent: true });
-        throw error;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const frames = buffer.split("\n\n");
-        buffer = frames.pop() ?? "";
-        for (const frame of frames) {
-          const fields = new Map(frame.split("\n").map((line) => {
-            const separator = line.indexOf(":");
-            return [line.slice(0, separator), line.slice(separator + 1).trim()];
-          }));
-          const payload = fields.get("data");
-          const id = fields.get("id") ?? "";
-          const event = fields.get("event") ?? "message";
-          if (!payload || !id || (id === cursor && event !== "snapshot")) continue;
-          const data = JSON.parse(payload);
-          cursor = id;
-          threadId = id.split(".")[0];
-          const lastEvent = event === "snapshot"
-            ? (data as ReplaySnapshot).events.at(-1)?.event
-            : event;
-          finished = ["done", "error", "approval_required"].includes(lastEvent ?? "");
-          onEvent({ id, event, data });
+  const dispatch = () => {
+    if (hasData) onFrame({ id: eventId, event: eventType, data: dataLines.join("\n") });
+    dataLines = [];
+    eventType = "message";
+    eventId = null;
+    hasData = false;
+  };
+
+  const processLine = (line: string) => {
+    if (line === "") return dispatch();
+    if (line.startsWith(":")) return; // comment / heartbeat
+    const colon = line.indexOf(":");
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    if (field === "data") {
+      dataLines.push(value);
+      hasData = true;
+    } else if (field === "event") {
+      eventType = value;
+    } else if (field === "id" && !value.includes("\u0000")) {
+      eventId = value;
+    }
+    // retry and unknown fields are ignored
+  };
+
+  const drainLines = (final: boolean) => {
+    for (;;) {
+      let end = -1;
+      let width = 1;
+      for (let i = 0; i < buffer.length; i++) {
+        const ch = buffer[i];
+        if (ch === "\n") { end = i; width = 1; break; }
+        if (ch === "\r") {
+          if (i + 1 < buffer.length) { end = i; width = buffer[i + 1] === "\n" ? 2 : 1; }
+          break; // trailing "\r" may be half of a split CRLF; wait for more input
         }
       }
-      if (finished) return;
-    } catch (error) {
-      if (signal?.aborted || (error instanceof Error && "permanent" in error)) throw error;
-      if (finished) return;
+      if (end === -1) break;
+      processLine(buffer.slice(0, end));
+      buffer = buffer.slice(end + width);
     }
+    if (final && buffer.length > 0) {
+      processLine(buffer.replace(/\r$/, ""));
+      buffer = "";
+    }
+  };
+
+  return {
+    push(chunk: Uint8Array | string) {
+      buffer += typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+      drainLines(false);
+    },
+    end() {
+      decoder.decode();
+      drainLines(true);
+      // Per the SSE spec, a pending event without its terminating blank line
+      // is discarded at end of stream.
+    },
+  };
+}
+
+// ----------------------------- cursors -----------------------------
+
+function splitCursor(id: string): { owner: string; seq: number } | null {
+  const dot = id.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const seq = Number(id.slice(dot + 1));
+  if (!Number.isSafeInteger(seq) || seq < 0) return null;
+  return { owner: id.slice(0, dot), seq };
+}
+
+// ----------------------------- HTTP helpers -----------------------------
+
+async function readError(res: Response): Promise<ApiError> {
+  let code: string | undefined;
+  let message = `request failed: ${res.status}`;
+  try {
+    const body = await res.json();
+    if (body && typeof body === "object") {
+      if (typeof body.code === "string") code = body.code;
+      if (typeof body.message === "string") message = body.message;
+      else if (typeof body.detail === "string") message = body.detail;
+    }
+  } catch {
+    // non-JSON error body; keep status-based message
   }
-  throw new Error("The stream ended before triage finished.");
+  return res.status === 409
+    ? new ApiError(409, message, code ?? "conflict")
+    : new ApiError(res.status, message, code);
 }
 
-export function startTriage(claimId: string, requestKey: string,
-                            onEvent: (ev: StreamEvent) => void, signal?: AbortSignal) {
-  return streamEvents(`${API}/claims/${claimId}/triage`, null, requestKey, claimId, onEvent, signal);
+interface ConsumeState {
+  cursor: string;
+  threadId: string | null;
+  runId: string | null;
+  needsSnapshot: boolean;
 }
 
-export function submitApproval(threadId: string, claimId: string, requestKey: string, payload: {
-  approve: boolean; reviewer: string; proposal_version: string; claim_version: string; note?: string; payout_override?: number | null;
-}, onEvent: (ev: StreamEvent) => void, signal?: AbortSignal, after?: string) {
-  return streamEvents(`${API}/approvals/${threadId}`, payload, requestKey, claimId, onEvent, signal, threadId, after, payload.reviewer);
+class SnapshotRequired extends Error {}
+
+/** Read an SSE response body to completion, delivering parsed events. */
+async function consumeStream(
+  res: Response,
+  claimId: string,
+  state: ConsumeState,
+  onEvent: (ev: StreamEvent) => void,
+): Promise<boolean> {
+  if (!res.body) throw new ApiError(res.status, "empty response body");
+  let finished = false;
+  const parser = createSseParser((frame) => {
+    if (!frame.id) return;
+    const next = splitCursor(frame.id);
+    const previous = splitCursor(state.cursor);
+    const snapshot = frame.event === "snapshot";
+    if (!snapshot && (frame.id === state.cursor ||
+        (next && previous && next.owner === previous.owner && next.seq <= previous.seq))) return;
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(frame.data);
+    } catch {
+      return; // malformed frame; skip rather than corrupt state
+    }
+    if (typeof data.claim_id === "string" && data.claim_id !== claimId) return;
+    if (typeof data.thread_id === "string" && state.threadId && state.threadId !== data.thread_id) return;
+    if (typeof data.thread_id === "string") state.threadId = data.thread_id;
+    if (next && next.owner !== claimId && next.owner !== state.threadId) return;
+    if (!snapshot && (state.needsSnapshot ||
+        (next && previous && next.owner === previous.owner && next.seq > previous.seq + 1))) {
+      state.needsSnapshot = true;
+      throw new SnapshotRequired();
+    }
+    state.cursor = frame.id;
+    state.needsSnapshot = false;
+    if (typeof data.run_id === "string") state.runId = data.run_id;
+    if (TERMINAL_EVENTS.has(frame.event) ||
+        (snapshot && ["awaiting_approval", "done", "error"].includes(String(data.phase)))) {
+      finished = true;
+    }
+    onEvent({ id: frame.id, event: frame.event, data });
+  });
+  const reader = res.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parser.push(value);
+    }
+    parser.end();
+  } catch (error) {
+    if (finished && !(error instanceof SnapshotRequired)) return true;
+    throw error;
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  return finished;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface StreamOptions {
+  claimId: string;
+  reviewerId: string;
+  idempotencyKey: string;
+  /** Initial request: POST path + optional JSON body. */
+  path: string;
+  body?: unknown;
+  /** Set once the run's thread is known; reconnects then use the read route. */
+  state: ConsumeState;
+  onEvent: (ev: StreamEvent) => void;
+  signal?: AbortSignal;
+  /** Read-route streams end when the journal is fully replayed (the run is
+   *  paused or finished), so a clean EOF is terminal. Command streams keep
+   *  reconnecting because the server owns execution independently. */
+  eofTerminal?: boolean;
+}
+
+/**
+ * Open a command stream and keep it alive across transport drops.
+ * Before the thread id is known, retries reuse the same idempotency key so the
+ * server returns the same run. Afterwards, reconnects go through the read-only
+ * events route with Last-Event-ID; the server answers an authorized snapshot
+ * when the cursor is missing or stale.
+ */
+async function streamWithReconnect(opts: StreamOptions): Promise<StreamResult> {
+  const { claimId, reviewerId, idempotencyKey, path, body, state, onEvent, signal, eofTerminal } = opts;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    if (attempt > 0) await sleep(RETRY_DELAY_MS * attempt);
+    const useReadRoute = state.threadId !== null;
+    const url = useReadRoute
+      ? `${API}/claims/${encodeURIComponent(claimId)}/events?thread_id=${encodeURIComponent(state.threadId!)}`
+      : `${API}${path}`;
+    const headers: Record<string, string> = {
+      Accept: "text/event-stream",
+      "X-Reviewer-ID": reviewerId,
+    };
+    if (state.cursor && !state.needsSnapshot) headers["Last-Event-ID"] = state.cursor;
+    if (!useReadRoute) {
+      headers["Content-Type"] = "application/json";
+      headers["Idempotency-Key"] = idempotencyKey;
+    }
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: useReadRoute ? "GET" : "POST",
+        headers,
+        body: !useReadRoute && body !== undefined ? JSON.stringify(body) : undefined,
+        signal,
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      continue; // transport failure: retry or reconnect
+    }
+    if (!res.ok) throw await readError(res);
+    let finished = false;
+    try {
+      finished = await consumeStream(res, claimId, state, onEvent);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (error instanceof ApiError) throw error;
+      continue; // stream broke mid-flight: reconnect from the last applied cursor
+    }
+    if (!state.needsSnapshot && (finished || eofTerminal)) {
+      return { cursor: state.cursor, threadId: state.threadId, runId: state.runId };
+    }
+    // Clean EOF without a terminal event on a command stream: loop reconnects
+    // from the cursor while the server-owned run may still be executing.
+  }
+  throw new ApiError(0, "The stream ended before the run reached a terminal state.");
+}
+
+function newState(after = ""): ConsumeState {
+  return { cursor: after, threadId: null, runId: null, needsSnapshot: false };
+}
+
+// ----------------------------- endpoints -----------------------------
+
+export async function listClaims(reviewerId: string): Promise<ClaimSummary[]> {
+  const r = await fetch(`${API}/claims`, { headers: { "X-Reviewer-ID": reviewerId } });
+  if (!r.ok) throw await readError(r);
+  return r.json();
+}
+
+export async function getClaim(id: string, reviewerId: string): Promise<ClaimDetail> {
+  const r = await fetch(`${API}/claims/${encodeURIComponent(id)}`, {
+    headers: { "X-Reviewer-ID": reviewerId },
+  });
+  if (!r.ok) throw await readError(r);
+  return r.json();
+}
+
+export function startTriage(
+  claimId: string,
+  reviewerId: string,
+  idempotencyKey: string,
+  onEvent: (ev: StreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<StreamResult> {
+  return streamWithReconnect({
+    claimId, reviewerId, idempotencyKey,
+    path: `/claims/${encodeURIComponent(claimId)}/triage`,
+    state: newState(), onEvent, signal,
+  });
+}
+
+/** Read-only reconnect. With an empty cursor the server returns an authorized
+ *  snapshot followed by live events above its watermark. */
+export function streamClaimEvents(
+  claimId: string,
+  threadId: string,
+  reviewerId: string,
+  idempotencyKey: string,
+  onEvent: (ev: StreamEvent) => void,
+  signal?: AbortSignal,
+  after = "",
+): Promise<StreamResult> {
+  const state = newState(after);
+  state.threadId = threadId;
+  return streamWithReconnect({
+    claimId, reviewerId, idempotencyKey,
+    path: "", state, onEvent, signal, eofTerminal: true,
+  });
+}
+
+export function submitApproval(
+  threadId: string,
+  claimId: string,
+  reviewerId: string,
+  idempotencyKey: string,
+  input: ApprovalInput,
+  onEvent: (ev: StreamEvent) => void,
+  signal?: AbortSignal,
+  after = "",
+): Promise<StreamResult> {
+  const body: Record<string, unknown> = {
+    reviewer_id: reviewerId,
+    choice: input.choice,
+    expected_claim_version: input.expectedClaimVersion,
+    expected_proposal_version: input.expectedProposalVersion,
+  };
+  if (input.note) body.note = input.note;
+  if (input.choice === "edit" && input.payoutOverride != null) {
+    body.payout_override = input.payoutOverride;
+  }
+  return streamWithReconnect({
+    claimId, reviewerId, idempotencyKey,
+    path: `/approvals/${encodeURIComponent(threadId)}`,
+    body, state: newState(after), onEvent, signal,
+  });
+}
+
+/** Explicit stop: ask the server to fence the run, then keep reading until it
+ *  reports a terminal state. */
+export async function cancelRun(
+  runId: string,
+  reviewerId: string,
+  idempotencyKey: string,
+): Promise<void> {
+  const r = await fetch(`${API}/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: "POST",
+    headers: {
+      "X-Reviewer-ID": reviewerId,
+      "Idempotency-Key": idempotencyKey,
+      Accept: "application/json",
+    },
+  });
+  if (!r.ok) throw await readError(r);
 }
