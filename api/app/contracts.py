@@ -29,6 +29,7 @@ class TriageResult(BaseModel):
     payout_amount: int        # INR; 0 unless COVERED
     primary_clause: str
     cited_clauses: list[str]  # must all have been retrieved
+    citation_snapshots: list[dict] = Field(default_factory=list)
     missing_documents: list[str] = []
     fraud_indicators: list[FraudIndicator] = []
     rationale: str            # plain English, no PII
