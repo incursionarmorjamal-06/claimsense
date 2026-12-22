@@ -89,6 +89,21 @@ def missing_documents(claim: dict) -> list[str]:
     return [d for d in required if d not in have]
 
 
+def priority_clause_ids(claim: dict, policy: dict, *, fraud_indicator_count: int) -> list[str]:
+    """Return clauses to surface from verified facts before search hits."""
+    clauses: list[str] = []
+    if fraud_indicator_count >= 2:
+        clauses.append("GEN-3.1")
+    if not in_policy_period(claim, policy):
+        clauses.append("GEN-1.1")
+    if missing_documents(claim):
+        clauses.append("GEN-2.1")
+    cover = COVER_CLAUSE.get((claim["product"], claim["claim_type"]))
+    if cover:
+        clauses.append(cover)
+    return clauses
+
+
 def evaluate_claim(claim: dict, policy: dict, history: list[dict] | None = None,
                    assessed_denial: str | None = None,
                    *, scoped_history: bool = False, prior_claim_count: int | None = None) -> dict:

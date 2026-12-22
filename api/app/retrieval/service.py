@@ -13,6 +13,7 @@ no clauses. R1 maps these to its safe-failure path.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -121,8 +122,9 @@ def retrieve(scope: RetrievalScope, query: str, k: int = 5, *,
              store: "ClauseStore | None" = None,
              data_dir: str | Path | None = None,
              manifest_path: str | Path | None = None,
-             model: str = EMBEDDING_MODEL, ranking: Ranking = "hybrid") -> RetrievalResult:
-    """Return the applicable clause map plus ranked hits for ``query``."""
+             model: str = EMBEDDING_MODEL, ranking: Ranking = "hybrid",
+             priority_ids: Sequence[str] = ()) -> RetrievalResult:
+    """Return scoped clauses and top hits, placing applicable priority IDs first."""
     if store is None:
         from api.app.retrieval.store import default_store
         store = default_store(data_dir, manifest_path)
@@ -132,10 +134,15 @@ def retrieve(scope: RetrievalScope, query: str, k: int = 5, *,
             f"revision {scope.product}@{scope.revision} resolved but has no clauses")
 
     scored = _rank_clauses(rows, query, model, ranking)
+    priority_order = {clause_id: i for i, clause_id in enumerate(dict.fromkeys(priority_ids))}
+    if priority_order:
+        scored.sort(key=lambda pair: priority_order.get(pair[1].clause_id, len(priority_order)))
     applicable = [_to_record(r, s) for s, r in scored]
-    if ranking == "bm25":
-        scored = [(s, r) for s, r in scored if s > 0]
-    ranked = [_to_hit(r, s) for s, r in scored[:k]]
+    candidates: dict[str, tuple[float, ClauseRow]] = {}
+    for score, row in scored:
+        if ranking != "bm25" or score > 0 or row.clause_id in priority_order:
+            candidates.setdefault(row.clause_id, (score, row))
+    ranked = [_to_hit(row, score) for score, row in list(candidates.values())[:k]]
     return RetrievalResult(scope=scope, applicable_clauses=applicable,
                            ranked_hits=ranked, embedding_model="" if ranking == "bm25" else model)
 

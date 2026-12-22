@@ -182,7 +182,13 @@ async def retrieve_clauses_node(state: AgentState) -> AgentState:
             store = (await asyncio.to_thread(CorpusStore, Path(DATA_DIR) / "policy_wordings",
                                              allow_demo_default=True)
                      if offline else PostgresStore())
-            result = await asyncio.to_thread(retrieve, scope, query, store=store, model=model)
+            priority_ids = rules.priority_clause_ids(
+                claim, state["policy"], fraud_indicator_count=len(state.get("fraud_indicators", [])),
+            )
+            result = await asyncio.to_thread(
+                retrieve, scope, query, store=store, model=model,
+                ranking="bm25" if offline else "hybrid", priority_ids=priority_ids,
+            )
         except (EmbeddingError, RetrievalError, KeyError, ValueError, OSError):
             state["stop_reason"] = ("policy_wording_unavailable" if offline
                                     else "embedding_retrieval_unavailable")

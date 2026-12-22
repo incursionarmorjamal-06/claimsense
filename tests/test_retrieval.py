@@ -107,7 +107,7 @@ def test_returns_hits_and_full_clause_map(corpus):
         assert len(c.content_hash) == 64
 
 
-def test_offline_workflow_uses_hybrid_and_checks_revision(tmp_path, monkeypatch):
+def test_offline_workflow_prioritizes_claim_facts_and_checks_revision(tmp_path, monkeypatch):
     from api.app.agent import graph
     from api.app.retrieval.embed import EMBEDDING_MODEL
 
@@ -116,21 +116,25 @@ def test_offline_workflow_uses_hybrid_and_checks_revision(tmp_path, monkeypatch)
                     if e["product"] == "MOTOR")
     monkeypatch.setattr(graph, "DATA_DIR", str(tmp_path))
     monkeypatch.setenv("EMBEDDING_MODEL", EMBEDDING_MODEL)
-    query = "MOTOR accidental damage coverage exclusion settlement "
+    query = "MOTOR collision coverage exclusion settlement "
     store = CorpusStore(root, allow_demo_default=True)
-    expected = retrieve(_scope(store), query, store=store)
+    expected = retrieve(_scope(store), query, store=store, ranking="bm25",
+                        priority_ids=["GEN-2.1", "MOTOR-2.1"])
     events = []
     monkeypatch.setattr(graph, "_emit", lambda _state, event, payload: events.append((event, payload)))
     state = {
         "steps": 0,
-        "claim": {"product": "MOTOR", "claim_type": "accidental damage"},
-        "policy": {"product": "MOTOR", "policy_version": revision, "inception_date": "2026-06-01"},
+        "claim": {"product": "MOTOR", "claim_type": "collision", "incident_date": "2026-06-01",
+                  "documents_received": ["driving_licence", "registration_certificate"]},
+        "policy": {"product": "MOTOR", "policy_version": revision, "inception_date": "2026-06-01",
+                   "expiry_date": "2027-05-31"},
     }
     result = asyncio.run(graph.retrieve_clauses_node(state))
     assert [(p["clause_id"], p["score"]) for event, p in events if event == "evidence"] == [
         (hit.clause_id, hit.score) for hit in expected.ranked_hits
     ]
     assert result["retrieved_ids"] == {row.clause_id for row in expected.applicable_clauses}
+    assert [row["clause_id"] for row in result["retrieved"][:2]] == ["GEN-2.1", "MOTOR-2.1"]
     assert not manifest_path_for(root).exists()
 
     stale_state = {**state, "policy": {**state["policy"], "policy_version": "stale-revision"}}
@@ -138,6 +142,23 @@ def test_offline_workflow_uses_hybrid_and_checks_revision(tmp_path, monkeypatch)
     result = asyncio.run(graph.retrieve_clauses_node(stale_state))
     assert result["stop_reason"] == "policy_wording_unavailable"
     assert all(event != "evidence" for event, _ in events)
+
+
+def test_priority_clauses_stay_in_scope_and_keep_search_order(corpus):
+    _, _, store = corpus
+    scope = _scope(store)
+    query = "accidental damage alcohol"
+    baseline = retrieve(scope, query, store=store, ranking="bm25")
+    result = retrieve(scope, query, k=3, store=store, ranking="bm25",
+                      priority_ids=["HOME-2.1", "GEN-2.1", "GEN-2.1"])
+
+    assert [hit.clause_id for hit in result.ranked_hits] == [
+        "GEN-2.1", *(hit.clause_id for hit in baseline.ranked_hits[:2])
+    ]
+    assert result.ranked_hits[0].score == 0.0
+    assert {row.clause_id for row in result.applicable_clauses} == {
+        row.clause_id for row in baseline.applicable_clauses
+    }
 
 
 def test_general_clause_is_citable(corpus):
