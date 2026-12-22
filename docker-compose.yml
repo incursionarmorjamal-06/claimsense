@@ -14,15 +14,23 @@ services:
       retries: 20
 
   claims-mcp:
-    build: ./mcp_server
+    build:
+      context: .
+      dockerfile: mcp_server/Dockerfile
     environment:
       DATA_DIR: /data
       DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://claimsense:${POSTGRES_PASSWORD:-claimsense-local}@postgres:5432/claimsense}
-      MCP_READ_TOKEN: ${MCP_READ_TOKEN:-dev-read-token}
-      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:-dev-decide-token}
+      MCP_READ_TOKEN: ${MCP_READ_TOKEN:?set MCP_READ_TOKEN}
+      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN}
+      MCP_DOCUMENT_TOKEN: ${MCP_DOCUMENT_TOKEN:?set MCP_DOCUMENT_TOKEN}
+      MCP_SIU_TOKEN: ${MCP_SIU_TOKEN:?set MCP_SIU_TOKEN}
+      MCP_PAYOUT_TOKEN: ${MCP_PAYOUT_TOKEN:?set MCP_PAYOUT_TOKEN}
+      MCP_READ_CLAIM_IDS: ${MCP_READ_CLAIM_IDS:-}
+      MCP_PAYOUT_SIMULATOR_DB: /simulator/payouts.sqlite
       MCP_PORT: "8001"
     volumes:
       - ./data:/data:ro
+      - payout-simulator:/simulator
     depends_on:
       postgres:
         condition: service_healthy
@@ -35,8 +43,8 @@ services:
       DATA_DIR: /data
       DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://claimsense:${POSTGRES_PASSWORD:-claimsense-local}@postgres:5432/claimsense}
       MCP_URL: http://claims-mcp:8001/mcp
-      MCP_READ_TOKEN: ${MCP_READ_TOKEN:-dev-read-token}
-      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:-dev-decide-token}
+      MCP_READ_TOKEN: ${MCP_READ_TOKEN:?set MCP_READ_TOKEN}
+      MCP_DECIDE_TOKEN: ${MCP_DECIDE_TOKEN:?set MCP_DECIDE_TOKEN}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
       MAX_COST_USD_PER_CLAIM: ${MAX_COST_USD_PER_CLAIM:-0.02}
@@ -59,3 +67,4 @@ services:
 
 volumes:
   postgres-data:
+  payout-simulator:

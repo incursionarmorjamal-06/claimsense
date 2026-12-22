@@ -68,6 +68,7 @@ class AgentState(TypedDict, total=False):
     claim: dict
     policy: dict
     history: list
+    prior_claim_count: int
     guard_codes: list
     redacted_statement: str
     statement_chars: int
@@ -104,10 +105,18 @@ def _emit(state: AgentState, event: str, data: dict) -> None:
 async def load_claim(state: AgentState, mcp: McpClient) -> AgentState:
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "load_claim", "message": "loading claim"})
-    claim = await mcp.call("get_claim", {"claim_id": state["claim_id"]})
-    policy = await mcp.call("get_policy", {"policy_number": claim["policy_number"]})
-    history = await mcp.call("get_claim_history", {
-        "customer_id": claim["customer_id"], "before_date": claim["incident_date"]})
+    scope = {"claim_id": state["claim_id"]}
+    claim = await mcp.call("get_claim", scope)
+    policy = await mcp.call("get_policy", scope)
+    history = await mcp.call("get_claim_history", scope)
+    if isinstance(history, list):
+        prior_claim_count = rules.count_recent_claims(
+            claim["incident_date"], (row["date"] for row in history)
+        )
+    else:
+        prior_claim_count = history.get("prior_claim_count") if isinstance(history, dict) else None
+    if type(prior_claim_count) is not int or prior_claim_count < 0:
+        raise ValueError("invalid_prior_claim_count")
     raw_claim = claim
     evidence_size = len(json.dumps(claim))
     screened = screen_claimant_text(claim.get("claimant_statement", ""))
@@ -120,7 +129,7 @@ async def load_claim(state: AgentState, mcp: McpClient) -> AgentState:
     claim["trip"] = {k: v for k, v in (raw_claim.get("trip") or {}).items()
                      if k == "baggage_delay_hours"}
     policy = {k: v for k, v in policy.items() if k not in {"customer_id", "policy_number"}}
-    state.update(claim=claim, policy=policy, history=[{"date": h["date"]} for h in history or []],
+    state.update(claim=claim, policy=policy, history=[], prior_claim_count=prior_claim_count,
                  guard_codes=screened.codes)
     ok, why = budget_check(state["steps"], state.get("cost_usd", 0.0),
                            evidence_size)
@@ -144,7 +153,10 @@ async def screen_input(state: AgentState) -> AgentState:
 async def fraud_check(state: AgentState) -> AgentState:
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "fraud_check", "message": "checking fraud indicators"})
-    inds = rules.fraud_indicators(state["claim"], state["policy"], state["history"], scoped_history=True)
+    inds = rules.fraud_indicators(
+        state["claim"], state["policy"], state.get("history", []), scoped_history=True,
+        prior_claim_count=state.get("prior_claim_count"),
+    )
     state["fraud_indicators"] = inds
     state["fraud_list"] = inds
     if len(inds) >= 2:
