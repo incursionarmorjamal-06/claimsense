@@ -1,13 +1,14 @@
 """Deterministic business rules for ClaimSense (brief section 2).
 
 fraud_check, policy-period check, required-docs check and settlement are pure
-functions over trusted data - no model involved. Only exclusion detection in the
-claimant's free text needs judgement.
+functions over trusted data - no model involved. Exclusions and cover conditions based on the
+claimant's free text need judgement.
 """
 from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
+from math import isfinite
 
 REQUIRED_DOCS = {
     ("MOTOR", "collision"): ["repair_estimate", "driving_licence", "registration_certificate"],
@@ -70,9 +71,9 @@ def missing_documents(claim: dict) -> list[str]:
 
 
 def evaluate_claim(claim: dict, policy: dict, history: list[dict],
-                   assessed_exclusion: str | None = None,
+                   assessed_denial: str | None = None,
                    *, scoped_history: bool = False) -> dict:
-    """Apply GEN-2.2 precedence to deterministic facts and the assessed exclusion."""
+    """Apply GEN-2.2 precedence to deterministic facts and the assessed denial."""
     fraud = fraud_indicators(claim, policy, history, scoped_history=scoped_history)
     if len(fraud) >= 2:
         return {"decision": "REFER_SIU", "primary_clause": "GEN-3.1",
@@ -80,12 +81,18 @@ def evaluate_claim(claim: dict, policy: dict, history: list[dict],
     if not in_policy_period(claim, policy):
         return {"decision": "NOT_COVERED", "primary_clause": "GEN-1.1",
                 "missing_documents": [], "fraud_indicators": fraud}
+    kind = (claim["product"], claim["claim_type"])
+    cover = COVER_CLAUSE.get(kind, "")
     exclusion_prefix = f"{claim['product']}-4."
-    if assessed_exclusion and assessed_exclusion.startswith(exclusion_prefix):
-        return {"decision": "NOT_COVERED", "primary_clause": assessed_exclusion,
+    if assessed_denial and (
+        assessed_denial.startswith(exclusion_prefix)
+        or (assessed_denial == cover and kind != ("TRAVEL", "baggage_delay"))
+    ):
+        return {"decision": "NOT_COVERED", "primary_clause": assessed_denial,
                 "missing_documents": [], "fraud_indicators": fraud}
-    if (claim["product"], claim["claim_type"]) == ("TRAVEL", "baggage_delay"):
-        hours = baggage_delay_hours(claim)
+    is_baggage_delay = kind == ("TRAVEL", "baggage_delay")
+    hours = baggage_delay_hours(claim) if is_baggage_delay else None
+    if is_baggage_delay:
         if hours is not None and hours < 12:
             return {"decision": "NOT_COVERED", "primary_clause": "TRAVEL-2.2",
                     "missing_documents": [], "fraud_indicators": fraud}
@@ -93,7 +100,9 @@ def evaluate_claim(claim: dict, policy: dict, history: list[dict],
     if missing:
         return {"decision": "NEEDS_INFO", "primary_clause": "GEN-2.1",
                 "missing_documents": missing, "fraud_indicators": fraud}
-    cover = COVER_CLAUSE.get((claim["product"], claim["claim_type"]), "")
+    if is_baggage_delay and hours is None:
+        return {"decision": "NEEDS_INFO", "primary_clause": cover,
+                "missing_documents": [], "fraud_indicators": fraud}
     return {"decision": "COVERED", "primary_clause": cover,
             "missing_documents": [], "fraud_indicators": fraud}
 
@@ -130,17 +139,18 @@ def settle(claim: dict, policy: dict) -> tuple[int, list[str], str]:
         est = claim.get("estimate") or {}
         parts, labour = int(est.get("parts", 0)), int(est.get("labour", 0))
         age = float((claim.get("vehicle") or {}).get("age_years", 0))
-        rate = depreciation_rate(age)
-        dep_amount = nearest_rupee(parts * rate)
-        net_parts = nearest_rupee(parts * (1 - rate))
-        gross = min(net_parts + labour, si)
-        payout = max(0, nearest_rupee(gross) - ded)
+        rate = Decimal(str(depreciation_rate(age)))
+        dep_amount = parts * rate
+        repair_total = parts - dep_amount + labour
+        gross = min(repair_total, si)
+        payout = nearest_rupee(max(0, gross - ded))
         clauses = ["MOTOR-5.1"]
         if rate > 0:
             clauses.append("MOTOR-5.2")
         return payout, clauses, (
-            f"parts {parts} - depreciation {rate:.0%} ({dep_amount}) + labour {labour} "
-            f"= {net_parts + labour}, capped at IDV {si}, - deductible {ded}")
+            f"parts {parts} - depreciation {rate:.0%} ({dep_amount:.2f}) + labour {labour} "
+            f"= {repair_total:.2f}, capped at IDV {si}, less deductible {ded}, "
+            f"rounded settlement {payout}")
 
     if ptype == "HOME":
         total = 0
@@ -169,8 +179,14 @@ def settle(claim: dict, policy: dict) -> tuple[int, list[str], str]:
 
 def baggage_delay_hours(claim: dict) -> float | None:
     trip = claim.get("trip") or {}
-    v = trip.get("baggage_delay_hours")
-    return float(v) if v is not None else None
+    value = trip.get("baggage_delay_hours")
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        hours = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return hours if isfinite(hours) and hours >= 0 else None
 
 
 # Exclusion signal phrases per clause, matched against the redacted statement.

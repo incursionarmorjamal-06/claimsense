@@ -244,25 +244,31 @@ async def assess(state: AgentState) -> AgentState:
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "assess", "message": "assessing coverage"})
     evidence = _assess_evidence(state)
-    # live model sees only claim/policy/facts/clauses; the deterministic hints
-    # (exclusion_clause, cover_clause) are for the offline fallback only
-    live_ev = json.loads(json.dumps(evidence))
-    live_ev["facts"].pop("exclusion_clause", None)
-    live_ev["facts"].pop("cover_clause", None)
+    system_message = {"role": "system", "content": SYSTEM_PROMPT}
+    evidence_label = "Assess this claim. Evidence JSON:\n"
+    offline_messages = [
+        system_message,
+        {"role": "user", "content": evidence_label + json.dumps(evidence, default=str)},
+    ]
     bypass_model = ("instruction_like" in state.get("guard_codes", [])
                     or len(state.get("fraud_indicators", [])) >= 2
                     or not evidence["facts"]["in_policy_period"])
-    shown = live_ev if llm.live_enabled() and not bypass_model else evidence
-    user_msg = ("Assess this claim. Evidence JSON:\n" + json.dumps(shown, default=str))
-    messages = [{"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_msg}]
-    if bypass_model:
-        out, usage = llm.assess_offline(messages)
+    if bypass_model or not llm.live_enabled():
+        out, usage = llm.assess_offline(offline_messages)
     else:
+        # Keep deterministic hints available only to the offline assessor.
+        live_facts = {key: value for key, value in evidence["facts"].items()
+                      if key not in {"exclusion_clause", "cover_clause"}}
+        live_evidence = {**evidence, "facts": live_facts}
+        live_messages = [
+            system_message,
+            {"role": "user", "content": evidence_label + json.dumps(live_evidence, default=str)},
+        ]
         try:
-            out, usage = await asyncio.to_thread(llm.assess_completion, messages)
+            out, usage = await asyncio.to_thread(llm.assess_completion, live_messages)
         except Exception:
-            out, usage = llm.assess_offline(messages)
+            out, _ = llm.assess_offline(offline_messages)
+            usage = {}  # A failed live request may still have incurred usage.
             _emit(state, "guard", {"code": "provider_unavailable",
                                    "detail": "assessment provider failed; offline rules used"})
     pin, pout = usage.get("prompt_tokens"), usage.get("completion_tokens")
@@ -277,7 +283,7 @@ async def assess(state: AgentState) -> AgentState:
         state["claim"],
         state["policy"],
         state["history"],
-        assessed_exclusion=(
+        assessed_denial=(
             out.get("primary_clause")
             if out.get("decision") == "NOT_COVERED" else None
         ),
@@ -297,9 +303,10 @@ async def assess(state: AgentState) -> AgentState:
     elif decision == "NOT_COVERED" and primary == "TRAVEL-2.2":
         rationale = "The baggage delay was under 12 hours, so the fixed benefit is not payable."
     elif decision == "NOT_COVERED":
-        rationale = "The claimant's statement indicates that a policy exclusion applies."
+        rationale = out.get("rationale") or "The evidence indicates that the policy does not cover this claim."
     elif decision == "NEEDS_INFO":
-        rationale = "Required documents are missing."
+        rationale = ("Confirm the baggage delay duration to determine eligibility."
+                     if primary == "TRAVEL-2.2" else "Required documents are missing.")
     elif out.get("decision") == decision and out.get("primary_clause") == primary:
         rationale = out.get("rationale", "")
     else:
