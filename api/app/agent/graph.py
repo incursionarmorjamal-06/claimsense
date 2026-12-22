@@ -103,6 +103,7 @@ def _emit(state: AgentState, event: str, data: dict) -> None:
 # ----------------------------- nodes -----------------------------
 
 async def load_claim(state: AgentState, mcp: McpClient) -> AgentState:
+    state["history"] = []
     state["steps"] = state.get("steps", 0) + 1
     _emit(state, "status", {"node": "load_claim", "message": "loading claim"})
     claim = await mcp.call("get_claim", {"claim_id": state["claim_id"]})

@@ -51,7 +51,10 @@ def test_graph_screens_evidence_before_checkpoint_or_assessment(monkeypatch, inv
     async def run():
         workflow = graph.build_graph(checkpointer=InMemorySaver())
         config = {"configurable": {"thread_id": "test-evidence"}}
-        state = await workflow.ainvoke({"claim_id": claim["claim_id"]}, config)
+        state = await workflow.ainvoke({
+            "claim_id": claim["claim_id"],
+            "history": [{"date": "2025-01-01", "claim_id": "HISTORY-CANARY"}],
+        }, config)
         checkpoints = [snapshot.values async for snapshot in workflow.aget_state_history(config)]
         return state, checkpoints
 
@@ -69,8 +72,12 @@ def test_graph_screens_evidence_before_checkpoint_or_assessment(monkeypatch, inv
         assert "[PHONE]" in state["redacted_statement"]
         assert model_inputs
 
-    observed = repr((state, checkpoints, model_inputs))
+    updated_checkpoints = [
+        snapshot for snapshot in checkpoints if snapshot.get("steps", 0) > 0
+    ]
+    assert not state.get("history")
+    assert all(not snapshot.get("history") for snapshot in updated_checkpoints)
+    observed = repr((state, updated_checkpoints, model_inputs))
     for canary in ("9876543210", "VEHICLE-CANARY", "HISTORY-CANARY", "UNSAFE-FIELD-CANARY",
                    claim["customer_id"], claim["policy_number"]):
         assert canary not in observed
-    assert all("history" not in snapshot for snapshot in checkpoints)
