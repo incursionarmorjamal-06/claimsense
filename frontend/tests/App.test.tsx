@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../src/App";
@@ -57,6 +57,9 @@ describe("App", () => {
     render(<App />);
 
     await openClaim(user);
+    for (const url of ["/api/claims", "/api/claims/C1"]) {
+      expect(calls.find((call) => call.url === url)?.headers["X-Reviewer-ID"]).toBe("reviewer-1");
+    }
     await startTriage(user, triage);
 
     // Cited wording is expandable.
@@ -204,6 +207,28 @@ describe("App", () => {
     expect(await screen.findByText(/Proposal v2 under review/)).toBeInTheDocument();
   });
 
+  it("clears the previous claim while the newly selected claim loads", async () => {
+    let finishDetail!: (response: Response) => void;
+    const pendingDetail = new Promise<Response>((resolve) => { finishDetail = resolve; });
+    const route = baseRoutes();
+    const { calls } = mockFetch((url, init) => {
+      if (url === "/api/claims/C2") return pendingDetail;
+      return route(url, init);
+    });
+    render(<App />);
+    const user = userEvent.setup();
+    await openClaim(user);
+
+    await user.click(screen.getByRole("button", { name: /C2/ }));
+    expect(screen.getByText("Loading claim…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start triage" })).not.toBeInTheDocument();
+    expect(calls.some((call) => call.url.endsWith("/triage"))).toBe(false);
+
+    await act(async () => finishDetail(jsonResponse(claim2Detail)));
+    expect(await screen.findByText("Second claim statement.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start triage" })).toBeEnabled();
+  });
+
   it("discards delayed frames from a previously selected claim", async () => {
     const streamA = new FakeStream();
     const { calls } = mockFetch(baseRoutes((url) => {
@@ -280,6 +305,32 @@ describe("App", () => {
     });
 
     // The subscription stays open until the server reports the outcome.
+    triage.push(doneFrame(2, { status: "cancelled", delivery_state: null }));
+    triage.close();
+    expect(await screen.findByText(/status cancelled/)).toBeInTheDocument();
+  });
+
+  it("queues Stop until the first status provides the run ID", async () => {
+    const triage = new FakeStream();
+    const { calls } = mockFetch(baseRoutes((url) => {
+      if (url === "/api/claims/C1/triage") return sseResponse(triage);
+      if (url === "/api/runs/r1/cancel") return jsonResponse({ status: "cancelling" });
+      return undefined;
+    }));
+    render(<App />);
+    const user = userEvent.setup();
+    await openClaim(user);
+    await user.click(screen.getByRole("button", { name: "Start triage" }));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(screen.getByRole("button", { name: "Stopping…" })).toBeDisabled();
+    expect(calls.some((call) => call.url.endsWith("/cancel"))).toBe(false);
+
+    triage.push(statusFrame(1));
+    await waitFor(() => {
+      const cancel = calls.find((call) => call.url === "/api/runs/r1/cancel");
+      expect(cancel?.method).toBe("POST");
+      expect(cancel?.headers["Idempotency-Key"]).toBeTruthy();
+    });
     triage.push(doneFrame(2, { status: "cancelled", delivery_state: null }));
     triage.close();
     expect(await screen.findByText(/status cancelled/)).toBeInTheDocument();

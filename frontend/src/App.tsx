@@ -4,7 +4,7 @@ import {
   ApiError, cancelRun, getClaim, listClaims, startTriage, streamClaimEvents, submitApproval,
 } from "./api";
 
-type Phase = "idle" | "running" | "cancelling" | "awaiting_approval" | "submitting" | "done" | "error";
+type Phase = "loading" | "idle" | "running" | "cancelling" | "awaiting_approval" | "submitting" | "done" | "error";
 
 interface LogLine { kind: string; text: string }
 
@@ -20,6 +20,8 @@ interface RunRef {
   threadId: string | null;
   runId: string | null;
   cursor: string;
+  cancellation: { response?: Promise<void> } | null;
+  paused?: boolean;
 }
 
 const REVIEWER_ID = import.meta.env.VITE_REVIEWER_ID ?? "reviewer-1";
@@ -53,14 +55,14 @@ export default function App() {
   const [announcement, setAnnouncement] = useState("");
 
   const abortRef = useRef<AbortController | null>(null);
-  const runRef = useRef<RunRef>({ claimId: "", threadId: null, runId: null, cursor: "" });
+  const runRef = useRef<RunRef>({ claimId: "", threadId: null, runId: null, cursor: "", cancellation: null });
   const genRef = useRef(0);
   const selectedIdRef = useRef<string | null>(null);
   const triageLock = useRef(false);
   const submitLock = useRef(false);
 
   useEffect(() => {
-    listClaims().then(setClaims).catch((e) => setError(String(e)));
+    listClaims(REVIEWER_ID).then(setClaims).catch((e) => setError(String(e)));
   }, []);
 
   const push = useCallback((kind: string, text: string) =>
@@ -77,6 +79,20 @@ export default function App() {
     setEditAmount("");
   }, []);
 
+  const sendQueuedCancellation = useCallback((run: RunRef) => {
+    const cancellation = run.cancellation;
+    if (!cancellation || cancellation.response || !run.runId) return;
+    cancellation.response = cancelRun(run.runId, REVIEWER_ID, crypto.randomUUID()).catch((e) => {
+      if (run !== runRef.current || run.cancellation !== cancellation) return;
+      run.cancellation = null;
+      setError(`Cancel request failed: ${String(e)}`);
+      setPhase((current) => current === "cancelling"
+        ? (run.paused ? "awaiting_approval" : "running")
+        : current);
+      announce("Cancel request failed.");
+    });
+  }, [announce]);
+
   /** Apply one SSE event. Frames from a previously selected claim are dropped. */
   const handleEvent = useCallback((ev: StreamEvent) => {
     const data = ev.data;
@@ -87,12 +103,12 @@ export default function App() {
     if (threadId && run.claimId === selectedIdRef.current && !run.threadId) {
       run.threadId = threadId;
     }
-    if (typeof data.run_id === "string" && !run.runId &&
-        run.claimId === selectedIdRef.current) {
-      run.runId = data.run_id;
-    }
     if (threadId && run.claimId === selectedIdRef.current && run.threadId &&
         threadId !== run.threadId) return;
+    if (typeof data.run_id === "string" && run.claimId === selectedIdRef.current) {
+      run.runId = data.run_id;
+      sendQueuedCancellation(run);
+    }
     if (ev.id) run.cursor = ev.id; // freshest applied cursor for reconnects
 
     switch (ev.event) {
@@ -109,6 +125,7 @@ export default function App() {
         setResult(data as unknown as TriageResult);
         break;
       case "approval_required":
+        run.paused = true;
         setApproval({
           threadId: String(data.thread_id ?? ""),
           runId: typeof data.run_id === "string" ? data.run_id : null,
@@ -116,13 +133,13 @@ export default function App() {
           proposalVersion: num(data.proposal_version),
         });
         if (typeof data.run_id === "string") runRef.current.runId = data.run_id;
-        setPhase("awaiting_approval");
-        announce("Proposal ready. Approval required.");
+        setPhase(run.cancellation ? "cancelling" : "awaiting_approval");
+        if (!run.cancellation) announce("Proposal ready. Approval required.");
         break;
       case "snapshot": {
         // Authorized state replacement from the read route.
         const snap = data as Record<string, unknown>;
-        if (snap.result) setResult(snap.result as unknown as TriageResult);
+        setResult(snap.result ? snap.result as unknown as TriageResult : null);
         if (snap.approval && typeof snap.approval === "object") {
           const a = snap.approval as Record<string, unknown>;
           setApproval({
@@ -131,21 +148,31 @@ export default function App() {
             claimVersion: num(a.claim_version),
             proposalVersion: num(a.proposal_version),
           });
-        } else if ("approval" in snap) {
+        } else {
           setApproval(null);
         }
         setDeliveryState(typeof snap.delivery_state === "string" ? snap.delivery_state : null);
         const phaseName = typeof snap.phase === "string" ? snap.phase : null;
-        if (phaseName === "awaiting_approval" || snap.approval) {
-          setPhase("awaiting_approval");
-          announce("Snapshot loaded. Approval required.");
-        } else if (snap.result) {
+        run.paused = phaseName === "awaiting_approval" || Boolean(snap.approval);
+        if (run.paused) {
+          setPhase(run.cancellation ? "cancelling" : "awaiting_approval");
+          if (!run.cancellation) announce("Snapshot loaded. Approval required.");
+        } else if (phaseName === "done" || (snap.result && !phaseName)) {
+          run.cancellation = null;
           setPhase("done");
           announce("Snapshot loaded. Run finished.");
+        } else if (phaseName === "error") {
+          run.cancellation = null;
+          setError(typeof snap.message === "string" ? snap.message : "Run failed.");
+          setPhase("error");
+          announce("Run failed.");
+        } else {
+          setPhase(run.cancellation ? "cancelling" : "running");
         }
         break;
       }
       case "done": {
+        run.cancellation = null;
         const d = data as unknown as TriageResult;
         setResult((r) => ({ ...(r ?? ({} as TriageResult)), ...d, thread_id: d.thread_id ?? r?.thread_id ?? "" }));
         setDeliveryState(typeof d.delivery_state === "string" ? d.delivery_state : null);
@@ -155,27 +182,36 @@ export default function App() {
         break;
       }
       case "error":
+        run.cancellation = null;
         setError(String(data.message ?? "triage failed"));
         setPhase("error");
         announce("Run failed.");
         break;
     }
-  }, [announce, push]);
+  }, [announce, push, sendQueuedCancellation]);
 
   const openClaim = async (id: string) => {
-    genRef.current += 1;
+    const cancellation = runRef.current.cancellation;
+    if (cancellation && !cancellation.response) return;
+    const gen = ++genRef.current;
     abortRef.current?.abort();
+    triageLock.current = false;
+    submitLock.current = false;
     selectedIdRef.current = id;
-    runRef.current = { claimId: id, threadId: null, runId: null, cursor: "" };
+    runRef.current = { claimId: id, threadId: null, runId: null, cursor: "", cancellation: null };
+    setSelected(null);
     resetRun();
-    setPhase("idle");
+    setPhase("loading");
     setError(null);
-    announce(`Opened claim ${id}.`);
+    announce(`Loading claim ${id}.`);
     try {
-      const detail = await getClaim(id);
-      if (selectedIdRef.current === id) setSelected(detail);
+      const detail = await getClaim(id, REVIEWER_ID);
+      if (gen !== genRef.current) return;
+      setSelected(detail);
+      setPhase("idle");
+      announce(`Opened claim ${id}.`);
     } catch (e) {
-      if (selectedIdRef.current === id) {
+      if (gen === genRef.current) {
         setError(String(e));
         setPhase("error");
       }
@@ -184,7 +220,8 @@ export default function App() {
 
   const runTriage = () => {
     const claim = selected;
-    if (!claim || triageLock.current || phase === "awaiting_approval" ||
+    if (!claim || claim.claim_id !== selectedIdRef.current || phase === "loading" ||
+        triageLock.current || phase === "awaiting_approval" ||
         phase === "submitting" || phase === "cancelling") return;
     triageLock.current = true;
     abortRef.current?.abort();
@@ -193,7 +230,7 @@ export default function App() {
     genRef.current += 1;
     const gen = genRef.current;
     const claimId = claim.claim_id;
-    runRef.current = { claimId, threadId: null, runId: null, cursor: "" };
+    runRef.current = { claimId, threadId: null, runId: null, cursor: "", cancellation: null };
     resetRun();
     setPhase("running");
     setError(null);
@@ -201,15 +238,27 @@ export default function App() {
     const idempotencyKey = crypto.randomUUID();
     startTriage(claimId, REVIEWER_ID, idempotencyKey,
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal)
-      .then((res) => {
+      .then(async (res) => {
+        if (ac.signal.aborted || gen !== genRef.current) return;
         triageLock.current = false;
-        runRef.current.cursor = res.cursor;
-        if (res.threadId) runRef.current.threadId = res.threadId;
-        if (res.runId) runRef.current.runId = res.runId;
+        const run = runRef.current;
+        run.cursor = res.cursor;
+        if (res.threadId) run.threadId = res.threadId;
+        if (res.runId) run.runId = res.runId;
+        sendQueuedCancellation(run);
+        // Approval pauses close the command stream. Reattach after the cancel
+        // request so the read route can report what the server recorded.
+        if (run.cancellation?.response && run.threadId) {
+          await run.cancellation.response;
+          if (!run.cancellation || ac.signal.aborted || gen !== genRef.current) return;
+          await streamClaimEvents(claimId, run.threadId, REVIEWER_ID, idempotencyKey,
+            (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal, run.cursor);
+        }
       })
       .catch((e) => {
-        triageLock.current = false;
         if (ac.signal.aborted || gen !== genRef.current) return;
+        triageLock.current = false;
+        runRef.current.cancellation = null;
         if (e instanceof ApiError && e.status === 409) {
           reloadSnapshot(claimId, gen, ac.signal);
         } else {
@@ -258,22 +307,13 @@ export default function App() {
 
   /** Explicit stop: ask the server to fence the run, then keep the subscription
    *  open until the server reports a terminal state. */
-  const stop = async () => {
+  const stop = () => {
     const run = runRef.current;
-    if (!run.runId) {
-      abortRef.current?.abort();
-      setPhase("idle");
-      return;
-    }
+    if (run.cancellation) return;
+    run.cancellation = {};
     setPhase("cancelling");
     announce("Cancellation requested. Waiting for the server.");
-    try {
-      await cancelRun(run.runId, REVIEWER_ID, crypto.randomUUID());
-    } catch (e) {
-      setError(`Cancel request failed: ${String(e)}`);
-      setPhase(result ? "done" : "error");
-      announce("Cancel request failed.");
-    }
+    sendQueuedCancellation(run);
   };
 
   const decide = (choice: "approve" | "edit" | "reject") => {
@@ -309,14 +349,15 @@ export default function App() {
       },
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal, runRef.current.cursor)
       .then((res) => {
+        if (ac.signal.aborted || gen !== genRef.current) return;
         submitLock.current = false;
         runRef.current.cursor = res.cursor;
         if (res.threadId) runRef.current.threadId = res.threadId;
         if (res.runId) runRef.current.runId = res.runId;
       })
       .catch((e) => {
-        submitLock.current = false;
         if (ac.signal.aborted || gen !== genRef.current) return;
+        submitLock.current = false;
         if (e instanceof ApiError && e.status === 409) {
           // Stale proposal or claim: drop local review state and reload the
           // authorized snapshot before the reviewer tries again.
@@ -348,6 +389,7 @@ export default function App() {
               <button type="button"
                 className={`claim-row ${selected?.claim_id === c.claim_id ? "active" : ""}`}
                 aria-current={selected?.claim_id === c.claim_id ? "true" : undefined}
+                disabled={phase === "cancelling" && !runRef.current.cancellation?.response}
                 onClick={() => openClaim(c.claim_id)}>
                 <div className="row-top">
                   <strong>{c.claim_id}</strong>
@@ -361,7 +403,9 @@ export default function App() {
       </aside>
 
       <main className="detail">
-        {!selected && <p className="muted">Select a claim from the queue.</p>}
+        {phase === "loading" && <p className="muted">Loading claim…</p>}
+        {!selected && phase === "idle" && <p className="muted">Select a claim from the queue.</p>}
+        {error && <p className="error" role="alert">{error}</p>}
         {selected && (
           <>
             <header>
@@ -478,7 +522,6 @@ export default function App() {
               </section>
             )}
 
-            {error && <p className="error" role="alert">{error}</p>}
           </>
         )}
       </main>

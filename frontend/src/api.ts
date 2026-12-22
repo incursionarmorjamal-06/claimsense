@@ -177,16 +177,8 @@ function splitCursor(id: string): { claim: string; seq: number } | null {
   const dot = id.lastIndexOf(".");
   if (dot <= 0) return null;
   const seq = Number(id.slice(dot + 1));
-  if (!Number.isInteger(seq) || seq < 0) return null;
+  if (!Number.isSafeInteger(seq) || seq < 0) return null;
   return { claim: id.slice(0, dot), seq };
-}
-
-function isStaleId(id: string, cursor: string, claimId: string): boolean {
-  const parts = splitCursor(id);
-  if (!parts) return false;
-  if (parts.claim !== claimId) return true; // claim-bound cursor: drop foreign frames
-  const cur = splitCursor(cursor);
-  return cur !== null && cur.claim === claimId && parts.seq <= cur.seq;
 }
 
 // ----------------------------- HTTP helpers -----------------------------
@@ -213,7 +205,10 @@ interface ConsumeState {
   cursor: string;
   threadId: string | null;
   runId: string | null;
+  needsSnapshot: boolean;
 }
+
+class SnapshotRequired extends Error {}
 
 /** Read an SSE response body to completion, delivering parsed events. */
 async function consumeStream(
@@ -225,17 +220,34 @@ async function consumeStream(
   if (!res.body) throw new ApiError(res.status, "empty response body");
   let finished = false;
   const parser = createSseParser((frame) => {
-    if (!frame.id || frame.id === state.cursor || isStaleId(frame.id, state.cursor, claimId)) return;
+    if (!frame.id) return;
+    const next = splitCursor(frame.id);
+    const previous = splitCursor(state.cursor);
+    const snapshot = frame.event === "snapshot";
+    if (next && next.claim !== claimId) return;
+    if (!snapshot && (frame.id === state.cursor ||
+        (next && previous && previous.claim === claimId && next.seq <= previous.seq))) return;
     let data: Record<string, unknown>;
     try {
       data = JSON.parse(frame.data);
     } catch {
       return; // malformed frame; skip rather than corrupt state
     }
-    state.cursor = frame.id;
+    if (typeof data.claim_id === "string" && data.claim_id !== claimId) return;
+    if (typeof data.thread_id === "string" && state.threadId && state.threadId !== data.thread_id) return;
     if (typeof data.thread_id === "string") state.threadId = data.thread_id;
+    if (!snapshot && (state.needsSnapshot ||
+        (next && previous && previous.claim === claimId && next.seq > previous.seq + 1))) {
+      state.needsSnapshot = true;
+      throw new SnapshotRequired();
+    }
+    state.cursor = frame.id;
+    state.needsSnapshot = false;
     if (typeof data.run_id === "string") state.runId = data.run_id;
-    if (TERMINAL_EVENTS.has(frame.event)) finished = true;
+    if (TERMINAL_EVENTS.has(frame.event) ||
+        (snapshot && ["awaiting_approval", "done", "error"].includes(String(data.phase)))) {
+      finished = true;
+    }
     onEvent({ id: frame.id, event: frame.event, data });
   });
   const reader = res.body.getReader();
@@ -247,7 +259,7 @@ async function consumeStream(
     }
     parser.end();
   } catch (error) {
-    if (finished) return true; // terminal event already applied; drop is harmless
+    if (finished && !(error instanceof SnapshotRequired)) return true;
     throw error;
   } finally {
     reader.cancel().catch(() => {});
@@ -293,7 +305,7 @@ async function streamWithReconnect(opts: StreamOptions): Promise<StreamResult> {
       Accept: "text/event-stream",
       "X-Reviewer-ID": reviewerId,
     };
-    if (state.cursor) headers["Last-Event-ID"] = state.cursor;
+    if (state.cursor && !state.needsSnapshot) headers["Last-Event-ID"] = state.cursor;
     if (!useReadRoute) {
       headers["Content-Type"] = "application/json";
       headers["Idempotency-Key"] = idempotencyKey;
@@ -319,7 +331,7 @@ async function streamWithReconnect(opts: StreamOptions): Promise<StreamResult> {
       if (error instanceof ApiError) throw error;
       continue; // stream broke mid-flight: reconnect from the last applied cursor
     }
-    if (finished || eofTerminal) {
+    if (!state.needsSnapshot && (finished || eofTerminal)) {
       return { cursor: state.cursor, threadId: state.threadId, runId: state.runId };
     }
     // Clean EOF without a terminal event on a command stream: loop reconnects
@@ -329,19 +341,21 @@ async function streamWithReconnect(opts: StreamOptions): Promise<StreamResult> {
 }
 
 function newState(after = ""): ConsumeState {
-  return { cursor: after, threadId: null, runId: null };
+  return { cursor: after, threadId: null, runId: null, needsSnapshot: false };
 }
 
 // ----------------------------- endpoints -----------------------------
 
-export async function listClaims(): Promise<ClaimSummary[]> {
-  const r = await fetch(`${API}/claims`);
+export async function listClaims(reviewerId: string): Promise<ClaimSummary[]> {
+  const r = await fetch(`${API}/claims`, { headers: { "X-Reviewer-ID": reviewerId } });
   if (!r.ok) throw await readError(r);
   return r.json();
 }
 
-export async function getClaim(id: string): Promise<ClaimDetail> {
-  const r = await fetch(`${API}/claims/${encodeURIComponent(id)}`);
+export async function getClaim(id: string, reviewerId: string): Promise<ClaimDetail> {
+  const r = await fetch(`${API}/claims/${encodeURIComponent(id)}`, {
+    headers: { "X-Reviewer-ID": reviewerId },
+  });
   if (!r.ok) throw await readError(r);
   return r.json();
 }

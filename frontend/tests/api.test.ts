@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createSseParser, streamClaimEvents, type SseFrame } from "../src/api";
 import {
-  FakeStream, doneFrame, jsonResponse, mockFetch, sseComment,
+  FakeStream, doneFrame, mockFetch, sseComment,
   sseFrame, sseResponse, statusFrame,
 } from "./fakeServer";
 
@@ -44,6 +44,31 @@ describe("SSE parser", () => {
 });
 
 describe("streamClaimEvents", () => {
+  it("refreshes from an authorized snapshot when the journal skips a sequence", async () => {
+    const first = new FakeStream();
+    const second = new FakeStream();
+    let count = 0;
+    const { calls } = mockFetch(() => sseResponse(count++ === 0 ? first : second));
+    const seen: string[] = [];
+    const result = streamClaimEvents("C1", "t1", "reviewer-1", "k1",
+      (ev) => seen.push(ev.id), undefined, "C1.1");
+
+    first.push(doneFrame(3));
+    first.close();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[0].headers["Last-Event-ID"]).toBe("C1.1");
+    expect(calls[1].headers["Last-Event-ID"]).toBeUndefined();
+    expect(seen).toEqual([]);
+
+    second.push(sseFrame("C1.8", "snapshot", {
+      claim_id: "C1", thread_id: "t1", run_id: "r1", phase: "running",
+    }));
+    second.push(doneFrame(9));
+    second.close();
+    await expect(result).resolves.toMatchObject({ cursor: "C1.9" });
+    expect(seen).toEqual(["C1.8", "C1.9"]);
+  });
+
   it("reconnects through the read route with Last-Event-ID and drops duplicates", async () => {
     const first = new FakeStream();
     const second = new FakeStream();
