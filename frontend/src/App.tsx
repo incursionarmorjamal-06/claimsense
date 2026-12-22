@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import type { AppRole, ClaimDetail, ClaimSummary, ReplaySnapshot, StreamEvent, TriageResult, WorkspaceView } from "./api";
 import {
   ApiError, cancelRun, clearSession, getClaim, getPayoutStatus, getStoredReviewer, getStoredRole,
@@ -24,6 +24,7 @@ interface RunRef {
   threadId: string | null;
   runId: string | null;
   cursor: string;
+  requestKey?: string; // Original triage start key required by approval and replay.
   cancellation: { response?: Promise<void> } | null;
   paused?: boolean;
 }
@@ -52,6 +53,26 @@ function usageLine(r: { tokens?: number | null; cost_usd?: number | null; usage_
   if (r.tokens != null) parts.push(`${r.tokens.toLocaleString()} tokens`);
   if (r.cost_usd != null) parts.push(`$${r.cost_usd.toFixed(4)}`);
   return `Usage: ${parts.join(" · ") || "unavailable"}${r.usage_status ? ` (${r.usage_status})` : ""}`;
+}
+
+function WorkflowSection({ title, summary, open, children }: {
+  title: string;
+  summary: ReactNode;
+  open: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <li className="workflow-step">
+      <details className="workflow-section" open={open}>
+        <summary className="workflow-toggle">
+          <span className="workflow-title">{title}</span>
+          <span className="workflow-summary">{summary}</span>
+          <span className="workflow-chevron" aria-hidden="true" />
+        </summary>
+        {children}
+      </details>
+    </li>
+  );
 }
 
 export default function App() {
@@ -348,13 +369,13 @@ export default function App() {
     genRef.current += 1;
     const gen = genRef.current;
     const claimId = claim.claim_id;
-    runRef.current = { claimId, threadId: null, runId: null, cursor: "", cancellation: null };
+    const requestKey = crypto.randomUUID();
+    runRef.current = { claimId, threadId: null, runId: null, cursor: "", requestKey, cancellation: null };
     resetRun();
     setPhase("running");
     setError(null);
     announce(`Triage started for ${claimId}.`);
-    const idempotencyKey = crypto.randomUUID();
-    startTriage(claimId, reviewerId ?? "", idempotencyKey,
+    startTriage(claimId, reviewerId ?? "", requestKey,
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal)
       .then(async (res) => {
         if (ac.signal.aborted || gen !== genRef.current) return;
@@ -369,7 +390,7 @@ export default function App() {
         if (run.cancellation?.response && run.threadId) {
           await run.cancellation.response;
           if (!run.cancellation || ac.signal.aborted || gen !== genRef.current) return;
-          await streamClaimEvents(claimId, run.threadId, reviewerId ?? "", idempotencyKey,
+          await streamClaimEvents(claimId, run.threadId, reviewerId ?? "", requestKey,
             (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal, run.cursor);
         }
       })
@@ -390,12 +411,12 @@ export default function App() {
   /** Reconnect through the read route with no cursor: the server returns an
    *  authorized snapshot, then live events above its watermark. */
   const reloadSnapshot = (claimId: string, gen: number, signal?: AbortSignal) => {
-    const threadId = runRef.current.threadId;
-    if (!threadId) { setPhase("error"); setError("No active run to reload."); return; }
+    const { threadId, requestKey } = runRef.current;
+    if (!threadId || !requestKey) { setPhase("error"); setError("No active run to reload."); return; }
     setPhase("running");
     setError(null);
     announce("Reloading the current proposal snapshot.");
-    streamClaimEvents(claimId, threadId, reviewerId ?? "", crypto.randomUUID(),
+    streamClaimEvents(claimId, threadId, reviewerId ?? "", requestKey,
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, signal, "")
       .catch((e) => {
         if (signal?.aborted || gen !== genRef.current) return;
@@ -406,14 +427,14 @@ export default function App() {
 
   const reconnect = () => {
     const run = runRef.current;
-    if (!selected || !run.threadId) { runTriage(); return; }
+    if (!selected || !run.threadId || !run.requestKey) { runTriage(); return; }
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
     const gen = genRef.current;
     setPhase("running");
     setError(null);
-    streamClaimEvents(selected.claim_id, run.threadId, reviewerId ?? "", crypto.randomUUID(),
+    streamClaimEvents(selected.claim_id, run.threadId, reviewerId ?? "", run.requestKey,
       (ev) => { if (gen === genRef.current) handleEvent(ev); }, ac.signal, run.cursor)
       .then((res) => { run.cursor = res.cursor; })
       .catch((e) => {
@@ -438,6 +459,13 @@ export default function App() {
     const a = approval;
     const claim = selected;
     if (!a || !claim || submitLock.current || phase === "cancelling") return;
+    const { requestKey, threadId } = runRef.current;
+    if (!requestKey || a.threadId !== threadId) {
+      setApproval(null);
+      setPhase("error");
+      setError("This proposal is no longer attached to your triage run. Start triage again to review a new proposal.");
+      return;
+    }
     const trimmed = note.trim();
     const override = editAmount.trim() === "" ? null : Number(editAmount);
     if (choice === "edit" && (override == null || Number.isNaN(override) || !trimmed)) {
@@ -457,7 +485,7 @@ export default function App() {
     setPhase("submitting");
     setError(null);
     announce(`Submitting ${choice} for proposal v${a.proposalVersion ?? "?"}.`);
-    submitApproval(a.threadId, claimId, reviewerId ?? "", crypto.randomUUID(),
+    submitApproval(a.threadId, claimId, reviewerId ?? "", requestKey,
       {
         choice,
         expectedClaimVersion: a.claimVersion ?? 0,
@@ -683,18 +711,11 @@ export default function App() {
                 type="button"
                 className={`nav-item ${activeView === item ? "active" : ""}`}
                 aria-current={activeView === item ? "page" : undefined}
-                onClick={() => {
-                  if (item === "claims") {
-                    setView("claims");
-                    setSelected(null);
-                  } else {
-                    setView(item);
-                  }
-                }}
+                onClick={() => setView(item)}
               >
                 <span className="nav-icon" aria-hidden="true">{item === "claims" ? "▦" : item === "roi" ? "◔" : item === "dev" ? "⌁" : "⚙"}</span>
                 <span>{item === "claims" ? "Claims" : item === "roi" ? "ROI" : item === "dev" ? "Dev" : "Admin"}</span>
-                {item === "claims" && <span className="nav-count">{claims.length}</span>}
+                {item === "claims" && <span className="nav-count" aria-hidden="true">{claims.length}</span>}
               </button>
             ))}
           </nav>
@@ -895,141 +916,152 @@ export default function App() {
               </div>
             </section>
 
-            {(log.length > 0 || result || phase === "running" || phase === "cancelling") && (
-              <section className="surface-card progress-card" aria-label="Triage progress">
-                <div className="card-heading">
-                  <div>
-                    <p className="eyebrow">Agent activity</p>
-                    <h3>{phase === "running" || phase === "cancelling" ? "Triage in progress" : "Triage activity"}</h3>
-                  </div>
-                  {(phase === "running" || phase === "cancelling") && <span className="activity-indicator">Live</span>}
-                </div>
-                {log.length > 0 ? (
-                  <ol className="activity-list">
-                    {log.map((line, index) => (
-                      <li key={`${line.kind}-${index}`} className={`activity-item activity-${line.kind}`}>
-                        <span className="activity-dot" aria-hidden="true" />
-                        <span>{line.text}</span>
-                      </li>
-                    ))}
-                  </ol>
-                ) : (
-                  <p className="muted-copy">Waiting for the first progress update from the triage service.</p>
-                )}
-              </section>
-            )}
+            {(log.length > 0 || result || approval || busy) && (
+              <section className="surface-card workflow-card" aria-labelledby="workflow-heading">
+                <h3 id="workflow-heading">Triage workflow</h3>
+                <ol className="workflow-list">
+                  <WorkflowSection
+                    title="Agent activity"
+                    summary={phase === "running" || phase === "cancelling"
+                      ? <span className="activity-indicator">Live</span>
+                      : `${log.length} ${log.length === 1 ? "update" : "updates"}`}
+                    open={!result}
+                  >
+                    <div className="workflow-body">
+                      {log.length > 0 ? (
+                        <ol className="activity-list" tabIndex={0} aria-label="Agent activity timeline">
+                          {log.map((line, index) => (
+                            <li key={`${line.kind}-${index}`} className={`activity-item activity-${line.kind}`}>
+                              <span className="activity-dot" aria-hidden="true" />
+                              <span>{line.text}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                        <p className="muted-copy">Waiting for the first progress update from the triage service.</p>
+                      )}
+                    </div>
+                  </WorkflowSection>
 
-            {result && (
-              <section className={`surface-card result-card result-${statusClass(String(result.decision ?? ""))}`}>
-                <div className="card-heading">
-                  <div>
-                    <p className="eyebrow">Agent recommendation</p>
-                    <h3>Recommendation: {result.decision ?? "—"}</h3>
-                  </div>
-                  <span className={`status-pill status-${statusClass(String(result.decision ?? ""))}`}>
-                    {formatStatus(String(result.decision ?? "Unavailable"))}
-                  </span>
-                </div>
-                <div className="result-meta">
-                  <span>Status: {formatStatus(result.status ?? "Unavailable")}</span>
-                  {result.claim_version != null && <span>Claim v{result.claim_version}</span>}
-                  {result.proposal_version != null && <span>Proposal v{result.proposal_version}</span>}
-                  {result.latency_ms != null && <span>{result.latency_ms} ms</span>}
-                </div>
-                {result.decision === "COVERED" && result.payout_amount != null && (
-                  <div className="payout-summary">
-                    <div><span>Recommended payout</span><strong>{inr(result.payout_amount)}</strong></div>
-                    <div><span>Claimed amount</span><strong>{inr(selected.claimed_amount)}</strong></div>
-                  </div>
-                )}
-                {result.rationale && <p className="rationale-copy">{result.rationale}</p>}
-                {(result.missing_documents ?? []).length > 0 && (
-                  <div className="result-detail">
-                    <span className="section-label">Missing documents</span>
-                    <ul className="tag-list">
-                      {(result.missing_documents ?? []).map((document) => <li key={document}>{formatStatus(document)}</li>)}
-                    </ul>
-                  </div>
-                )}
-                {(result.fraud_indicators ?? []).length > 0 && (
-                  <div className="result-detail">
-                    <span className="section-label">Fraud indicators</span>
-                    <ul className="tag-list tag-list-risk">
-                      {(result.fraud_indicators ?? []).map((indicator) => <li key={indicator}>{formatStatus(indicator)}</li>)}
-                    </ul>
-                  </div>
-                )}
-                {result.primary_clause && (
-                  <p className="primary-clause"><span className="section-label">Primary clause</span>{result.primary_clause}</p>
-                )}
-                {result.citation_snapshots && result.citation_snapshots.length > 0 ? (
-                  <div className="citations">
-                    <span className="section-label">Supporting policy wording</span>
-                    {result.citation_snapshots.map((citation) => (
-                      <details key={citation.clause_id} className="citation">
-                        <summary>
-                          <span>{citation.clause_id}{citation.title ? ` · ${citation.title}` : ""}</span>
-                          <span className="citation-toggle">View wording</span>
-                        </summary>
-                        <p>{citation.text}</p>
-                        <p className="citation-meta">
-                          Policy {citation.policy_version ?? "unavailable"} · Hash {citation.content_hash ?? "unavailable"} · Score {citation.score}
-                        </p>
-                      </details>
-                    ))}
-                  </div>
-                ) : (result.cited_clauses ?? []).length > 0 ? (
-                  <p className="muted-copy">Cited clauses: {(result.cited_clauses ?? []).join(", ")}</p>
-                ) : null}
-                <div className="result-footer">
-                  <span>
-                    {payoutActionId
-                      ? `Decision recorded · simulated payout ${(deliveryState ?? "pending").toLowerCase()}`
-                      : result.status === "recorded" || deliveryState
-                        ? `Decision recorded · delivery ${(deliveryState ?? "pending").toLowerCase()}`
-                        : `status ${result.status ?? "Recommendation ready"}`}
-                    {payoutReceipt && ` · receipt ${payoutReceipt}`}
-                  </span>
-                  <span>{usageLine(result)}</span>
-                </div>
-              </section>
-            )}
+                  {result && (
+                    <WorkflowSection
+                      title="Agent recommendation"
+                      summary={<span className={`status-pill status-${statusClass(String(result.decision ?? ""))}`}>
+                        {formatStatus(String(result.decision ?? "Unavailable"))}
+                      </span>}
+                      open
+                    >
+                      <ol className="workflow-body section-thread" aria-label="Recommendation details">
+                        <li className="thread-entry">
+                          <div className="result-meta">
+                            <span>Status: {formatStatus(result.status ?? "Unavailable")}</span>
+                            {result.claim_version != null && <span>Claim v{result.claim_version}</span>}
+                            {result.proposal_version != null && <span>Proposal v{result.proposal_version}</span>}
+                            {result.latency_ms != null && <span>{result.latency_ms} ms</span>}
+                          </div>
+                          {result.decision === "COVERED" && result.payout_amount != null && (
+                            <div className="payout-summary">
+                              <div><span>Recommended payout</span><strong>{inr(result.payout_amount)}</strong></div>
+                              <div><span>Claimed amount</span><strong>{inr(selected.claimed_amount)}</strong></div>
+                            </div>
+                          )}
+                          {result.rationale && <p className="rationale-copy">{result.rationale}</p>}
+                          {(result.missing_documents ?? []).length > 0 && (
+                            <div className="result-detail">
+                              <span className="section-label">Missing documents</span>
+                              <ul className="tag-list">
+                                {(result.missing_documents ?? []).map((document) => <li key={document}>{formatStatus(document)}</li>)}
+                              </ul>
+                            </div>
+                          )}
+                          {(result.fraud_indicators ?? []).length > 0 && (
+                            <div className="result-detail">
+                              <span className="section-label">Fraud indicators</span>
+                              <ul className="tag-list tag-list-risk">
+                                {(result.fraud_indicators ?? []).map((indicator) => <li key={indicator}>{formatStatus(indicator)}</li>)}
+                              </ul>
+                            </div>
+                          )}
+                          {result.primary_clause && (
+                            <p className="primary-clause"><span className="section-label">Primary clause</span>{result.primary_clause}</p>
+                          )}
+                        </li>
+                        {result.citation_snapshots && result.citation_snapshots.length > 0 ? (
+                          <li className="thread-entry citations">
+                            <span className="section-label">Supporting policy wording</span>
+                            {result.citation_snapshots.map((citation) => (
+                              <details key={citation.clause_id} className="citation">
+                                <summary>
+                                  <span>{citation.clause_id}{citation.title ? ` · ${citation.title}` : ""}</span>
+                                  <span className="citation-toggle">View wording</span>
+                                </summary>
+                                <p>{citation.text}</p>
+                                <p className="citation-meta">
+                                  Policy {citation.policy_version ?? "unavailable"} · Hash {citation.content_hash ?? "unavailable"} · Score {citation.score}
+                                </p>
+                              </details>
+                            ))}
+                          </li>
+                        ) : (result.cited_clauses ?? []).length > 0 ? (
+                          <li className="thread-entry muted-copy">Cited clauses: {(result.cited_clauses ?? []).join(", ")}</li>
+                        ) : null}
+                        <li className="thread-entry result-footer">
+                          <span>
+                            {payoutActionId
+                              ? `Decision recorded · simulated payout ${(deliveryState ?? "pending").toLowerCase()}`
+                              : result.status === "recorded" || deliveryState
+                                ? `Decision recorded · delivery ${(deliveryState ?? "pending").toLowerCase()}`
+                                : `status ${result.status ?? "Recommendation ready"}`}
+                            {payoutReceipt && ` · receipt ${payoutReceipt}`}
+                          </span>
+                          <span>{usageLine(result)}</span>
+                        </li>
+                      </ol>
+                    </WorkflowSection>
+                  )}
 
-            {approval && (phase === "awaiting_approval" || phase === "submitting") && (
-              <section className="surface-card approval-card">
-                <div className="card-heading">
-                  <div>
-                    <p className="eyebrow">Decision gate</p>
-                    <h3>Approval required</h3>
-                  </div>
-                  <span className="version-pill">Proposal v{approval.proposalVersion ?? "?"}</span>
-                </div>
-                <p className="approval-summary">
-                  Proposal v{approval.proposalVersion ?? "?"} under review
-                  {approval.claimVersion != null && ` · claim v${approval.claimVersion}`}.
-                  {result?.decision ? ` Recommendation: ${result.decision}` : ""}
-                  {result?.payout_amount != null && result.decision === "COVERED"
-                    ? ` · payout ${inr(result.payout_amount)}` : ""}
-                </p>
-                <label className="field" htmlFor="review-note">
-                  Note{approval.proposalVersion != null ? " (required for edit or rejection)" : ""}
-                  <textarea id="review-note" value={note} onChange={(e) => setNote(e.target.value)} rows={3} />
-                </label>
-                <label className="field" htmlFor="payout-override">
-                  Payout override (INR, edit only)
-                  <input id="payout-override" type="number" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} inputMode="numeric" />
-                </label>
-                <div className="decision-actions">
-                  <button type="button" className="button button-primary" onClick={() => decide("approve")} disabled={phase === "submitting"}>
-                    {phase === "submitting" ? "Submitting…" : "Approve"}
-                  </button>
-                  <button type="button" className="button button-secondary" onClick={() => decide("edit")} disabled={phase === "submitting"}>
-                    Approve with edit
-                  </button>
-                  <button type="button" className="button button-danger" onClick={() => decide("reject")} disabled={phase === "submitting"}>
-                    Reject
-                  </button>
-                </div>
+                  {approval && (phase === "awaiting_approval" || phase === "submitting") && (
+                    <WorkflowSection
+                      key={approval.proposalVersion}
+                      title="Decision gate"
+                      summary={<span className="version-pill">
+                        {phase === "submitting" ? "Submitting" : "Approval required"}
+                      </span>}
+                      open
+                    >
+                      <ol className="workflow-body section-thread" aria-label="Decision review steps">
+                        <li className="thread-entry approval-summary">
+                          Proposal v{approval.proposalVersion ?? "?"} under review
+                          {approval.claimVersion != null && ` · claim v${approval.claimVersion}`}.
+                          {result?.decision ? ` Recommendation: ${result.decision}` : ""}
+                          {result?.payout_amount != null && result.decision === "COVERED"
+                            ? ` · payout ${inr(result.payout_amount)}` : ""}
+                        </li>
+                        <li className="thread-entry review-fields">
+                          <label className="field" htmlFor="review-note">
+                            Note{approval.proposalVersion != null ? " (required for edit or rejection)" : ""}
+                            <textarea id="review-note" value={note} onChange={(e) => setNote(e.target.value)} rows={3} />
+                          </label>
+                          <label className="field" htmlFor="payout-override">
+                            Payout override (INR, edit only)
+                            <input id="payout-override" type="number" value={editAmount} onChange={(e) => setEditAmount(e.target.value)} inputMode="numeric" />
+                          </label>
+                        </li>
+                        <li className="thread-entry decision-actions">
+                          <button type="button" className="button button-primary" onClick={() => decide("approve")} disabled={phase === "submitting"}>
+                            {phase === "submitting" ? "Submitting…" : "Approve"}
+                          </button>
+                          <button type="button" className="button button-secondary" onClick={() => decide("edit")} disabled={phase === "submitting"}>
+                            Approve with edit
+                          </button>
+                          <button type="button" className="button button-danger" onClick={() => decide("reject")} disabled={phase === "submitting"}>
+                            Reject
+                          </button>
+                        </li>
+                      </ol>
+                    </WorkflowSection>
+                  )}
+                </ol>
               </section>
             )}
 

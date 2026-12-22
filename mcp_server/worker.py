@@ -5,13 +5,14 @@ import logging
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from redis import Redis
 from redis.exceptions import RedisError
 
+from backend.app.observability import payout_span
 from backend.app.persistence.runtime import production_mode, verify_runtime_dsn
 from mcp_server.dispatch import Dispatcher, LeasedPayout
 from mcp_server.outbox import PostgresOutbox
@@ -52,46 +53,54 @@ async def _dispatch_stream_job(
     outbox: PostgresOutbox,
     queue: RedisStreamsQueue,
     job: StreamJob,
+    *,
+    source: Literal["read", "reclaim"] = "read",
 ) -> None:
-    try:
-        if _job_resolved(outbox, job):
-            queue.acknowledge(job)
-            return
-        result = await client.call_tool(
-            "issue_payout",
-            {"action_id": job.action_id, "lease_epoch": job.lease_epoch},
-        )
-        state = _delivery_result(result, job.action_id)
-        if state is None:
-            logger.warning(
-                "Payout result was missing or invalid; leaving stream entry pending "
-                "(action_id=%s, lease_epoch=%s)",
-                job.action_id, job.lease_epoch,
-            )
-            return
-        if _job_resolved(outbox, job):
-            queue.acknowledge(job)
-        else:
-            logger.warning(
-                "Payout result is not committed in PostgreSQL; leaving stream entry pending "
-                "(action_id=%s, lease_epoch=%s, result_state=%s)",
-                job.action_id, job.lease_epoch, state,
-            )
-    except Exception as exc:
-        logger.warning(
-            "Payout dispatch remains recoverable "
-            "(action_id=%s, lease_epoch=%s, error_type=%s)",
-            job.action_id, job.lease_epoch, type(exc).__name__,
-        )
+    with payout_span(job.action_id, job.lease_epoch, "pickup", source=source) as trace:
         try:
             if _job_resolved(outbox, job):
                 queue.acknowledge(job)
-        except Exception as status_error:
-            logger.warning(
-                "Could not verify payout state for acknowledgment "
-                "(action_id=%s, lease_epoch=%s, error_type=%s)",
-                job.action_id, job.lease_epoch, type(status_error).__name__,
+                trace["metadata"] = {"result": "already_resolved"}
+                return
+            result = await client.call_tool(
+                "issue_payout",
+                {"action_id": job.action_id, "lease_epoch": job.lease_epoch},
             )
+            state = _delivery_result(result, job.action_id)
+            if state is None:
+                trace["metadata"] = {"result": "invalid_tool_result"}
+                logger.warning(
+                    "Payout result was missing or invalid; leaving stream entry pending "
+                    "(action_id=%s, lease_epoch=%s)",
+                    job.action_id, job.lease_epoch,
+                )
+                return
+            if _job_resolved(outbox, job):
+                queue.acknowledge(job)
+                trace["metadata"] = {"result": state}
+            else:
+                trace["metadata"] = {"result": "pending_verification"}
+                logger.warning(
+                    "Payout result is not committed in PostgreSQL; leaving stream entry pending "
+                    "(action_id=%s, lease_epoch=%s, result_state=%s)",
+                    job.action_id, job.lease_epoch, state,
+                )
+        except Exception as exc:
+            trace.update(level="ERROR", status_message="dispatch_error")
+            logger.warning(
+                "Payout dispatch remains recoverable "
+                "(action_id=%s, lease_epoch=%s, error_type=%s)",
+                job.action_id, job.lease_epoch, type(exc).__name__,
+            )
+            try:
+                if _job_resolved(outbox, job):
+                    queue.acknowledge(job)
+            except Exception as status_error:
+                logger.warning(
+                    "Could not verify payout state for acknowledgment "
+                    "(action_id=%s, lease_epoch=%s, error_type=%s)",
+                    job.action_id, job.lease_epoch, type(status_error).__name__,
+                )
 
 
 async def _dispatch_claimed(
@@ -99,11 +108,13 @@ async def _dispatch_claimed(
 ) -> None:
     job = StreamJob("direct", payout.action_id, payout.lease_epoch)
     try:
-        result = await client.call_tool(
-            "issue_payout",
-            {"action_id": payout.action_id, "lease_epoch": payout.lease_epoch},
-        )
-        state = _delivery_result(result, payout.action_id)
+        with payout_span(payout.action_id, payout.lease_epoch, "direct") as trace:
+            result = await client.call_tool(
+                "issue_payout",
+                {"action_id": payout.action_id, "lease_epoch": payout.lease_epoch},
+            )
+            state = _delivery_result(result, payout.action_id)
+            trace["metadata"] = {"result": state or "invalid"}
         if state is None:
             logger.warning(
                 "Direct payout result was missing or invalid "
@@ -210,7 +221,10 @@ async def main() -> None:
                             queue = None
                             await asyncio.sleep(1)
                             continue
-                    for job in queue.reclaim() + queue.read():
+                    reclaimed, received = queue.reclaim(), queue.read()
+                    for job in reclaimed:
+                        await _dispatch_stream_job(client, outbox, queue, job, source="reclaim")
+                    for job in received:
                         await _dispatch_stream_job(client, outbox, queue, job)
                     continue
                 except RedisError as exc:

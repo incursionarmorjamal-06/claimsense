@@ -320,10 +320,8 @@ async function streamWithReconnect(opts: StreamOptions): Promise<StreamResult> {
       ...requesterHeaders(reviewerId),
     };
     if (state.cursor && !state.needsSnapshot) headers["Last-Event-ID"] = state.cursor;
-    if (!useReadRoute) {
-      headers["Content-Type"] = "application/json";
-      headers["Idempotency-Key"] = idempotencyKey;
-    }
+    headers["Idempotency-Key"] = idempotencyKey;
+    if (!useReadRoute) headers["Content-Type"] = "application/json";
     let res: Response;
     try {
       res = await fetch(url, {

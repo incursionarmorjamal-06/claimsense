@@ -6,7 +6,9 @@ import logging
 import math
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Literal, Protocol, cast
 
 from langfuse import get_client
@@ -15,6 +17,15 @@ logger = logging.getLogger(__name__)
 
 
 class Observation(Protocol):
+    def start_observation(
+        self,
+        *,
+        name: str,
+        as_type: Literal["span", "generation"],
+        metadata: dict[str, str],
+        model: str | None = None,
+    ) -> Observation: ...
+
     def update(
         self,
         *,
@@ -22,6 +33,8 @@ class Observation(Protocol):
         metadata: Any | None = None,
         level: Literal["DEFAULT", "ERROR"] | None = None,
         status_message: str | None = None,
+        usage_details: dict[str, int] | None = None,
+        cost_details: dict[str, float] | None = None,
     ) -> object: ...
 
     def end(self) -> None: ...
@@ -33,8 +46,9 @@ class TraceClient(Protocol):
         *,
         trace_context: dict[str, str],
         name: str,
-        as_type: Literal["span"],
+        as_type: Literal["span", "generation"],
         metadata: dict[str, str],
+        model: str | None = None,
     ) -> Observation: ...
 
     def create_score(
@@ -54,6 +68,14 @@ class RunTrace:
         self._observation = observation
         self.trace_id = trace_id
         self._ended = False
+
+    @contextmanager
+    def activate(self) -> Iterator[None]:
+        token = _run_observation.set(self._observation)
+        try:
+            yield
+        finally:
+            _run_observation.reset(token)
 
     def finish(
         self,
@@ -97,6 +119,84 @@ class RunTrace:
 
 _instrumentation_errors = 0
 _configuration_error_reported = False
+_run_observation: ContextVar[Observation | None] = ContextVar("run_observation", default=None)
+
+
+def _model_label(model: str) -> str:
+    return model if re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", model) else "configured"
+
+
+@contextmanager
+def _observation(
+    *,
+    name: str,
+    metadata: dict[str, str],
+    model: str | None = None,
+    trace_id: str | None = None,
+) -> Iterator[dict[str, Any]]:
+    observation: Observation | None = None
+    try:
+        if trace_id is not None:
+            if (client := _configured_client()) is not None:
+                observation = client.start_observation(
+                    name=name, as_type="span", trace_context={"trace_id": trace_id},
+                    metadata=metadata,
+                )
+        elif (parent := _run_observation.get()) is not None:
+            if model is None:
+                observation = parent.start_observation(name=name, as_type="span", metadata=metadata)
+            else:
+                observation = parent.start_observation(
+                    name=name, as_type="generation", metadata=metadata, model=_model_label(model),
+                )
+    except Exception as exc:
+        _report_export_error("start observation", exc)
+    updates: dict[str, Any] = {}
+    try:
+        yield updates
+    except BaseException:
+        updates.update(level="ERROR", status_message="operation_failed")
+        raise
+    finally:
+        if observation is not None:
+            try:
+                if updates:
+                    observation.update(**updates)
+            except Exception as exc:
+                _report_export_error("update observation", exc)
+            finally:
+                try:
+                    observation.end()
+                except Exception as exc:
+                    _report_export_error("end observation", exc)
+
+
+def assessment_span():
+    return _observation(name="llm.assessment", metadata={})
+
+
+def model_generation(model: str):
+    return _observation(
+        name="llm.provider.complete", model=model,
+        metadata={"provider_attempted": "true"},
+    )
+
+
+def payout_span(
+    action_id: str,
+    lease_epoch: int,
+    operation: Literal["publish", "pickup", "ack", "direct"],
+    *,
+    source: Literal["read", "reclaim"] | None = None,
+):
+    trace_id = hashlib.sha256(
+        f"claimsense-payout:{action_id}:{lease_epoch}".encode()
+    ).hexdigest()[:32]
+    metadata = {"workflow": "payout_dispatch"}
+    if source is not None:
+        metadata["delivery_source"] = source
+    name = "payout.direct" if operation == "direct" else f"payout.redis.{operation}"
+    return _observation(trace_id=trace_id, name=name, metadata=metadata)
 
 
 def _report_export_error(operation: str, exc: Exception) -> None:
@@ -143,9 +243,7 @@ def start_run_trace(run_id: str, *, mode: Literal["interactive", "assessment"]) 
         return RunTrace(None, None)
 
     trace_id = trace_id_for_run(run_id)
-    model = os.environ.get("LLM_MODEL", "gpt-4o-mini")
-    if not re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", model):
-        model = "configured"
+    model = _model_label(os.environ.get("LLM_MODEL", "gpt-4o-mini"))
     try:
         observation = client.start_observation(
             name="claimsense-triage",

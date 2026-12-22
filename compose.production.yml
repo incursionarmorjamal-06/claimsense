@@ -155,6 +155,12 @@ services:
       MCP_PAYOUT_TOKEN: ${MCP_PAYOUT_TOKEN:?set MCP_PAYOUT_TOKEN}
       MCP_PAYOUT_SIMULATOR_DB: /simulator/payouts.sqlite
       REDIS_URL: redis://:${REDIS_PASSWORD:?set a URL-safe REDIS_PASSWORD}@redis:6379/0
+      LANGFUSE_ENABLED: "true"
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:?set LANGFUSE_BASE_URL}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?set LANGFUSE_PUBLIC_KEY}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?set LANGFUSE_SECRET_KEY}
+      LANGFUSE_TRACING_ENVIRONMENT: production
+      LANGFUSE_RELEASE: ${CLAIMSENSE_IMAGE_TAG:?set the release commit tag}
     volumes: [*db-ca, "simulator:/simulator"]
     depends_on:
       claims-mcp:

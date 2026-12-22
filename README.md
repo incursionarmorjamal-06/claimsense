@@ -31,12 +31,13 @@ math and final validation remain deterministic.
 - Idempotent action keys and a separate payout dispatcher
 - SSE replay and snapshot fallback after API restart
 - Generated, configurable synthetic data and golden-set evaluation
-- Self-hosted Langfuse traces and deterministic evaluation scores, with an
-  explicit privacy allowlist
+- Self-hosted Langfuse traces with model attempts, token usage, cost and
+  deterministic evaluation scores
+- Optional Redis Streams payout dispatch with publish, pickup and acknowledgment traces
 
-PostgreSQL with pgvector is the database target. The current runtime also uses
-file-backed generated data and BM25 retrieval; pgvector and the planned
-multi-replica/Redis/async-judge capabilities are not required to run this demo.
+The demo runs on PostgreSQL with pgvector and uses generated evidence files
+and BM25 retrieval. Triage jobs use PostgreSQL. The optional Redis Streams
+profile carries approved payout jobs.
 
 ## Quick start
 
@@ -47,13 +48,14 @@ cp .env.example .env
 ```
 
 Set `POSTGRES_PASSWORD`, five distinct `MCP_*_TOKEN` values and the
-`LANGFUSE_*` secrets in `.env` as described in [SETUP.md](SETUP.md). Leave
-`OPENAI_API_KEY` empty for offline mode.
+`LANGFUSE_*` secrets in `.env` as described in [SETUP.md](SETUP.md). Set
+`LANGFUSE_ENABLED=true` to export traces. Leave `OPENAI_API_KEY` empty for
+offline mode.
 
 ```bash
 docker compose config --quiet
-docker compose --profile observability config --quiet
-docker compose --profile observability up --build -d
+docker compose --profile observability --profile dispatch config --quiet
+docker compose --profile observability --profile dispatch up --build -d --wait
 ```
 
 - Frontend: http://localhost:5173
@@ -63,12 +65,10 @@ docker compose --profile observability up --build -d
 - Health: http://localhost:8000/health
 - Metrics: http://localhost:8000/metrics
 
-Langfuse runs as a self-hosted multi-container stack, not a single container.
-It is enabled in the observability profile with its own PostgreSQL, ClickHouse,
-Redis and MinIO storage. See [SETUP.md](SETUP.md) for resource requirements,
-secret setup, privacy boundaries, local development, tests and troubleshooting.
-Stop all services and remove local data with
-`docker compose --profile observability down --volumes`.
+Langfuse uses its own PostgreSQL, ClickHouse, Redis and MinIO storage under the
+`observability` profile. The `dispatch` profile adds the payout worker and its
+separate Redis instance. See [SETUP.md](SETUP.md#3-start-with-docker) for the
+full rebuild command, health checks and how to read the new traces.
 
 ## Safety and approval model
 

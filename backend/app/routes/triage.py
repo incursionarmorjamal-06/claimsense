@@ -320,25 +320,26 @@ async def _execute(g, thread_id: str, initial: dict | Command | None, *,
             snapshot = await g.aget_state(config)
             seen = len(snapshot.values.get("events", []))
         cancelled = False
-        async for chunk in g.astream(initial, config, stream_mode="updates"):
-            for node, update in chunk.items():
-                if node not in NODE_STATUS:
-                    continue
-                await _publish(thread_id, "status", {"thread_id": thread_id, "node": node,
-                                               "message": NODE_STATUS[node]})
-                events = (update or {}).get("events", [])
-                for entry in events[seen:]:
-                    if entry["event"] in {"evidence", "guard"}:
-                        await _publish(thread_id, entry["event"], entry["data"])
-                seen = max(seen, len(events))
-            if tick is not None:
-                verdict = await tick()
-                if verdict == "cancel":
-                    cancelled = True
-                    break
-                if verdict == "lost":
-                    trace.finish(status="stopped")
-                    return "lease_lost"
+        with trace.activate():
+            async for chunk in g.astream(initial, config, stream_mode="updates"):
+                for node, update in chunk.items():
+                    if node not in NODE_STATUS:
+                        continue
+                    await _publish(thread_id, "status", {"thread_id": thread_id, "node": node,
+                                                   "message": NODE_STATUS[node]})
+                    events = (update or {}).get("events", [])
+                    for entry in events[seen:]:
+                        if entry["event"] in {"evidence", "guard"}:
+                            await _publish(thread_id, entry["event"], entry["data"])
+                    seen = max(seen, len(events))
+                if tick is not None:
+                    verdict = await tick()
+                    if verdict == "cancel":
+                        cancelled = True
+                        break
+                    if verdict == "lost":
+                        trace.finish(status="stopped")
+                        return "lease_lost"
         if cancelled:
             await _publish(thread_id, "done",
                            _halted_done_payload(claim_id or "", thread_id))
@@ -458,7 +459,10 @@ async def triage_run(claim_id: str, request: Request):
     started = time.time()
     trace = start_run_trace(thread_id, mode="assessment")
     try:
-        state = await build_graph(read_only=True).ainvoke({"claim_id": claim_id, "thread_id": thread_id})
+        with trace.activate():
+            state = await build_graph(read_only=True).ainvoke({
+                "claim_id": claim_id, "thread_id": thread_id,
+            })
         claim = state.get("claim")
         claim_version = (
             await _claim_contract_version(claim_id, _source_fingerprint(claim))
@@ -468,6 +472,9 @@ async def triage_run(claim_id: str, request: Request):
     except Exception:
         trace.finish(status="failed")
         raise HTTPException(502, "assessment failed") from None
+    except asyncio.CancelledError:
+        trace.finish(status="stopped")
+        raise
     trace.finish(
         status="stopped" if result.status == "halted" else "completed",
         latency_ms=result.latency_ms,

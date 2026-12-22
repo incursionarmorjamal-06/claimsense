@@ -5,6 +5,8 @@ from typing import Any, cast
 
 from redis import Redis
 
+from backend.app.observability import payout_span
+
 
 @dataclass(frozen=True)
 class StreamJob:
@@ -35,13 +37,14 @@ class RedisStreamsQueue:
                 raise
 
     def publish(self, action_id: str, lease_epoch: int) -> str:
-        message_id = self.client.xadd(
-            self.stream,
-            {
-                "action_id": action_id,
-                "lease_epoch": str(lease_epoch),
-            },
-        )
+        with payout_span(action_id, lease_epoch, "publish"):
+            message_id = self.client.xadd(
+                self.stream,
+                {
+                    "action_id": action_id,
+                    "lease_epoch": str(lease_epoch),
+                },
+            )
         return cast(str, message_id)
 
     def read(self, count: int = 10, block_ms: int = 1000) -> list[StreamJob]:
@@ -90,4 +93,6 @@ class RedisStreamsQueue:
         ]
 
     def acknowledge(self, job: StreamJob) -> None:
-        self.client.xack(self.stream, self.group, job.message_id)
+        with payout_span(job.action_id, job.lease_epoch, "ack") as trace:
+            acknowledged = self.client.xack(self.stream, self.group, job.message_id)
+            trace["metadata"] = {"acknowledged": acknowledged == 1}

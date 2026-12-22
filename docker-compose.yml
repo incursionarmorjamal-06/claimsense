@@ -57,6 +57,9 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-hash-embedding-v1}
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://api.openai.com/v1}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-admin@claimsense.invalid}
+      LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-ClaimSense Operator}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-claimsense-local-admin}
     volumes:
       - runtime-data:/runtime-data
     depends_on:
@@ -266,6 +269,12 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:-claimsense-dispatch-local}@claimsense-redis:6379/0
       REDIS_PAYOUT_STREAM: claimsense:payouts
       REDIS_PAYOUT_GROUP: payout-workers
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-false}
+      LANGFUSE_BASE_URL: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_INIT_PROJECT_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_INIT_PROJECT_SECRET_KEY:-}
+      LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-local}
+      LANGFUSE_RELEASE: ${CLAIMSENSE_IMAGE_TAG:-local}
     volumes:
       - payout-simulator:/simulator
     depends_on:
@@ -278,6 +287,7 @@ services:
     networks:
       - default
       - dispatch-internal
+      - langfuse-internal
     restart: unless-stopped
 
   claimsense-redis:
@@ -417,7 +427,7 @@ services:
         condition: service_healthy
       langfuse-redis:
         condition: service_healthy
-    networks: ["langfuse-internal"]
+    networks: ["langfuse-internal", "default"]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/public/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s

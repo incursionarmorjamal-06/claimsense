@@ -201,7 +201,13 @@ describe("App", () => {
     const approve = new FakeStream();
     const { calls } = mockFetch(baseRoutes((url, init) => {
       if (url === "/api/claims/C1/triage" && init?.method === "POST") return sseResponse(triage);
-      if (url === "/api/approvals/t1" && init?.method === "POST") return sseResponse(approve);
+      if (url === "/api/approvals/t1" && init?.method === "POST") {
+        const approvalKey = new Headers(init.headers).get("Idempotency-Key");
+        const startKey = calls.find((call) => call.url === "/api/claims/C1/triage")?.headers["Idempotency-Key"];
+        return approvalKey && approvalKey === startKey
+          ? sseResponse(approve)
+          : jsonResponse({ detail: "unknown run" }, 404);
+      }
       if (url === "/api/claims/C1/payouts/a1") {
         return jsonResponse({ delivery_state: "SUCCEEDED", receipt: "simulated-receipt-1" });
       }
@@ -226,7 +232,8 @@ describe("App", () => {
     const post = calls.find((c) => c.url === "/api/approvals/t1")!;
     expect(post.method).toBe("POST");
     expect(post.headers["X-Reviewer-ID"]).toBe("reviewer-1");
-    expect(post.headers["Idempotency-Key"]).toBeTruthy();
+    const start = calls.find((call) => call.url === "/api/claims/C1/triage")!;
+    expect(post.headers["Idempotency-Key"]).toBe(start.headers["Idempotency-Key"]);
     expect(JSON.parse(post.body!)).toMatchObject({
       reviewer_id: "reviewer-1", choice: "approve",
       expected_claim_version: 7, expected_proposal_version: 2,
@@ -364,6 +371,9 @@ describe("App", () => {
     const replay = calls.find((c) => c.url.startsWith("/api/claims/C1/events"))!;
     expect(replay.method).toBe("GET");
     expect(replay.headers["Last-Event-ID"]).toBeUndefined();
+    expect(replay.headers["Idempotency-Key"]).toBe(
+      calls.find((call) => call.url === "/api/claims/C1/triage")?.headers["Idempotency-Key"],
+    );
 
     snapshot.push(sseFrame("C1.20", "snapshot", {
       claim_id: "C1", thread_id: "t1", run_id: "r1", claim_version: 7,

@@ -21,6 +21,7 @@ from langgraph.types import interrupt
 
 from backend.app.agent import llm, rules
 from backend.app.guards.guardrails import budget_check, budgets, screen_evidence, validate_output
+from backend.app.observability import assessment_span
 from backend.app.retrieval import search_clauses
 from backend.app.retrieval.clauses import load_clauses
 from backend.app.retrieval.embed import EMBEDDING_MODEL, EmbeddingError, configured_model
@@ -291,17 +292,23 @@ async def assess(state: AgentState) -> AgentState:
         live_facts = {key: value for key, value in evidence["facts"].items()
                       if key not in {"exclusion_clause", "cover_clause"}}
         assessment_input = {**evidence, "facts": live_facts}
-    out, usage = await llm.assess(
-        assessment_input,
-        state.get("retrieved", []),
-        budget=llm.AssessmentBudget(
-            max_context_chars=budget["max_input_chars"],
-            max_cost_usd=budget["max_cost_usd"],
-        ),
-        config=model_config,
-        provider="offline" if bypass_model else None,
-        attempt_marker=state.get("thread_id"),
-    )
+    with assessment_span() as trace:
+        out, usage = await llm.assess(
+            assessment_input,
+            state.get("retrieved", []),
+            budget=llm.AssessmentBudget(
+                max_context_chars=budget["max_input_chars"],
+                max_cost_usd=budget["max_cost_usd"],
+            ),
+            config=model_config,
+            provider="offline" if bypass_model else None,
+            attempt_marker=state.get("thread_id"),
+        )
+        trace["metadata"] = {
+            "provider_attempted": bool(usage.get("attempts")),
+            "usage_status": usage.get("usage_status", "unknown"),
+            "assessment_status": out.get("status"),
+        }
     state["tokens"] = usage.get("total_tokens")
     state["cost_usd"] = usage.get("cost_usd")
     state["usage_status"] = usage.get("usage_status", "unknown")

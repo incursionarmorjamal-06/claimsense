@@ -61,13 +61,24 @@ docker compose --profile dispatch run --rm dispatcher
 
 The worker uses only `MCP_PAYOUT_TOKEN` and shares the simulator volume with MCP. Do not start it as part of the API process.
 
-ClaimSense sends only an opaque run ID, workflow mode, configured model name,
-completion status, latency, token/cost usage and deterministic evaluation
-scores to Langfuse. It does not send claim/person IDs, statements, policy text,
-prompts, model output or graph state. Langfuse export failures do not block
-triage; SDK delivery failures are logged and local instrumentation/configuration
-errors are counted in `/metrics`. `LANGFUSE_ENABLED=false` disables export
-without removing the self-hosted UI.
+In Langfuse, open a new `claimsense-triage` trace. The `llm.assessment`
+span reports whether the adapter attempted the provider. When it does,
+`llm.provider.complete` records the model, latency and available provider token
+counts in a generation. Langfuse receives the USD total calculated from
+reported usage and the configured price table when both are available.
+Offline and pre-call budget stops produce no generation.
+
+Run the dispatcher with both the `dispatch` and `observability` profiles
+and `LANGFUSE_ENABLED=true` to see `payout.redis.publish`,
+`payout.redis.pickup` and `payout.redis.ack` after an approved simulated
+payout. Pickup identifies a fresh read or a reclaim. These spans share one
+opaque trace ID per payout lease, separate from the triage trace.
+
+ClaimSense exports allowlisted status, timing, usage and scores. Claim and
+person identifiers, statements, policy text, prompts, model output and graph
+state stay out of these observations. SDK delivery failures are logged, and
+the API exposes its local instrumentation/configuration error count in
+`/metrics`. `LANGFUSE_ENABLED=false` disables export.
 
 ## Release and recovery
 
