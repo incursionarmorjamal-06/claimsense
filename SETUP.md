@@ -120,11 +120,17 @@ pre-call budget stops have no generation.
 After an approved simulated payout, look for `payout.redis.publish`,
 `payout.redis.pickup` and `payout.redis.ack` on the separate payout-lease
 trace. Pickup shows whether the worker read or reclaimed the stream entry.
-ClaimSense exports allowlisted metadata and evaluation scores. Claimant text,
-claim and person identifiers, policy text, prompts, model output and graph
-state stay out of Langfuse. Set `LANGFUSE_ENABLED=false` to disable export.
+By default, ClaimSense exports allowlisted metadata and evaluation scores.
+Set `LANGFUSE_ENABLED=false` to disable export.
 Check logs for SDK delivery failures and `/metrics` for API instrumentation
 and configuration errors.
+
+For app traces, set `LANGFUSE_CAPTURE_MODEL_CONTENT=true` alongside
+`LANGFUSE_ENABLED=true` and recreate the API and agent worker. Start a new
+triage run in the app with a live model configured. In Langfuse, select
+`llm.provider.complete` to see the system and user prompts under Input and
+the provider response under Output. Enable capture only in a project approved
+to store claim and policy text.
 
 Useful health checks:
 

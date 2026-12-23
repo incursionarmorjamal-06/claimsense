@@ -38,16 +38,26 @@ def _start(database_url, thread_id="t-1", claim_id="C1"):
         )
 
 
-def test_auto_triage_schedules_authorized_backlog_and_new_claims_without_duplicates(postgres_url):
+def test_auto_triage_schedules_authorized_backlog_and_new_claims_without_duplicates(
+    postgres_url, monkeypatch,
+):
+    visible_ids = ["C0", "C1", "C2", "C3", "C4"]
+
+    async def list_claims(self, tool):
+        assert tool == "list_claims"
+        return [{"claim_id": claim_id} for claim_id in visible_ids]
+
+    monkeypatch.setattr(auto_triage.McpClient, "call", list_claims)
+
     async def run():
         async with await jobs._connect() as db:
             await db.execute(
                 """INSERT INTO reviewers (reviewer_id,password_hash,organization,role,claim_ids)
-                   VALUES ('handler','fixture','test','reviewer',ARRAY['C1','C2','C3','C4','C5'])"""
+                   VALUES ('handler','fixture','test','reviewer',ARRAY['C00','C1','C2','C3','C4','C5'])"""
             )
             await db.execute(
                 """INSERT INTO claims (claim_id,claim_version,status) VALUES
-                   ('C0','v1','open'), ('C1','v1','open'), ('C2','v1','open'),
+                   ('C0','v1','open'), ('C00','v1','open'), ('C1','v1','open'), ('C2','v1','open'),
                    ('C3','v1','approved'), ('C4','v1','open')"""
             )
         await auto_triage.schedule()
@@ -68,6 +78,7 @@ def test_auto_triage_schedules_authorized_backlog_and_new_claims_without_duplica
 
         async with await jobs._connect() as db:
             await db.execute("INSERT INTO claims (claim_id,claim_version) VALUES ('C5','v1')")
+        visible_ids.append("C5")
         await auto_triage.schedule()
         async with await jobs._connect() as db:
             scheduled = await (await db.execute(

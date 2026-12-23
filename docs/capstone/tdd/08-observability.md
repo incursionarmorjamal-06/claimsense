@@ -24,9 +24,13 @@ The assessment span records whether the adapter attempted the provider and the
 assessment status. The nested native generation records the model,
 provider-reported input/output tokens and the application-calculated USD cost
 when available. Offline and pre-call stops generate no provider observation.
-Export excludes retrieval queries, claimant
+Default exports exclude retrieval queries, claimant
 inputs, model outputs, claim/person IDs, policy text, prompts, tool payloads
 and graph state.
+The local API and agent worker can opt in with
+`LANGFUSE_CAPTURE_MODEL_CONTENT=true`. The generation then records the system
+and user messages sent to the model and the assistant response content. Enable
+this only in a Langfuse project approved to store claim and policy text.
 
 The payout dispatcher traces Redis publish, worker pickup or reclaim, and
 acknowledgment with an opaque trace ID derived from the payout action ID and

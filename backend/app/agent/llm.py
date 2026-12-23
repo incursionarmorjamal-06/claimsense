@@ -24,7 +24,7 @@ from typing import Any, Protocol
 import httpx
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from backend.app.observability import model_generation
+from backend.app.observability import model_content_enabled, model_generation
 
 # Backwards-compatible globals used by the current graph.
 MODEL = os.environ.get("LLM_MODEL", "gpt-4o-mini")
@@ -786,9 +786,12 @@ async def assess(
             )
 
     call_started = time.monotonic()
+    capture_model_content = model_content_enabled()
     try:
         assert provider_obj is not None
-        with model_generation(model) as generation:
+        with model_generation(
+            model, messages=request.messages if capture_model_content else None,
+        ) as generation:
             response = await asyncio.wait_for(
                 provider_obj.complete(request), timeout=b.timeout_seconds,
             )
@@ -808,7 +811,10 @@ async def assess(
                 generation["usage_details"] = usage_details
             if cost is not None and math.isfinite(cost) and cost >= 0:
                 generation["cost_details"] = {"total": cost}
-            generation["output"] = {"status": "completed"}
+            generation["output"] = (
+                {"role": "assistant", "content": response.content}
+                if capture_model_content else {"status": "completed"}
+            )
     except asyncio.CancelledError:
         raise
     except (asyncio.TimeoutError, httpx.TimeoutException):

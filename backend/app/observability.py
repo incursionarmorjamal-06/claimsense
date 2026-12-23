@@ -38,7 +38,7 @@ class Observation(Protocol):
         as_type: Literal["span", "generation"],
         metadata: dict[str, str],
         model: str | None = None,
-        input: dict[str, str] | None = None,
+        input: dict[str, str] | list[dict[str, str]] | None = None,
     ) -> Observation: ...
 
     def update(
@@ -149,7 +149,7 @@ def _observation(
     metadata: dict[str, str],
     model: str | None = None,
     trace_id: str | None = None,
-    input: dict[str, str] | None = None,
+    input: dict[str, str] | list[dict[str, str]] | None = None,
 ) -> Iterator[dict[str, Any]]:
     observation: Observation | None = None
     try:
@@ -214,11 +214,11 @@ def assessment_span(*, offline: bool):
     )
 
 
-def model_generation(model: str):
+def model_generation(model: str, *, messages: list[dict[str, str]] | None = None):
     return _observation(
         name="llm.provider.complete", model=model,
         metadata={"provider_attempted": "true"},
-        input={"model": _model_label(model)},
+        input=messages if messages is not None else {"model": _model_label(model)},
     )
 
 
@@ -261,6 +261,13 @@ def _report_export_error(operation: str, exc: Exception) -> None:
 
 def is_enabled() -> bool:
     return os.environ.get("LANGFUSE_ENABLED", "false").strip().lower() == "true"
+
+
+def model_content_enabled() -> bool:
+    return (
+        is_enabled()
+        and os.environ.get("LANGFUSE_CAPTURE_MODEL_CONTENT", "false").strip().lower() == "true"
+    )
 
 
 def _configured_client() -> TraceClient | None:

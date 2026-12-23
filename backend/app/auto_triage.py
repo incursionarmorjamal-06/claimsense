@@ -2,7 +2,7 @@
 from psycopg import AsyncConnection
 
 from backend.app import jobs
-from backend.app.agent.graph import new_thread_id
+from backend.app.agent.graph import McpClient, new_thread_id
 
 CONCURRENCY = 2
 
@@ -69,11 +69,18 @@ async def schedule() -> None:
     async with await jobs._connect() as db:
         if await (await db.execute("SELECT 1 FROM auto_triage_preferences LIMIT 1")).fetchone() is None:
             return
+    # The reviewer grant and the worker's evidence grant are independent.
+    visible_claims = await McpClient().call("list_claims")
+    visible_ids = [claim["claim_id"] for claim in visible_claims]
+    if not visible_ids:
+        return
+
+    async with await jobs._connect() as db:
         await lock_starts(db)
         rows = await (await db.execute(
             f"""SELECT c.claim_id, c.claim_version
                FROM claims c
-               WHERE c.status='open' AND {AUTHORIZED_CLAIM}
+               WHERE c.status='open' AND c.claim_id=ANY(%s) AND {AUTHORIZED_CLAIM}
                  AND NOT EXISTS (
                      SELECT 1 FROM triage_starts s WHERE s.claim_id=c.claim_id
                          AND (s.source_version IS NULL OR (
@@ -92,7 +99,7 @@ async def schedule() -> None:
                    SELECT count(*) FROM triage_jobs j JOIN triage_starts s USING (thread_id)
                    WHERE s.automatic AND j.kind='start' AND j.status IN ('pending', 'leased')
                ))""",
-            (CONCURRENCY,),
+            (visible_ids, CONCURRENCY),
         )).fetchall()
         for claim_id, version in rows:
             thread_id = new_thread_id()

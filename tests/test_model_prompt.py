@@ -3,6 +3,7 @@ import json
 from dataclasses import replace
 
 import httpx
+import pytest
 from langfuse import Langfuse
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
@@ -48,7 +49,10 @@ def test_graph_assessment_prompt_uses_templates_and_preserves_claimant_text():
     assert statement in user["content"]
 
 
-def test_env_selected_chat_model_uses_the_structured_openai_request(monkeypatch):
+@pytest.mark.parametrize("capture_model_content", [False, True])
+def test_env_selected_chat_model_uses_the_structured_openai_request(
+    monkeypatch, capture_model_content,
+):
     from backend.app.agent import llm
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-provider-key")
@@ -57,11 +61,23 @@ def test_env_selected_chat_model_uses_the_structured_openai_request(monkeypatch)
     monkeypatch.setenv("LLM_INPUT_USD_PER_1M", "1.25")
     monkeypatch.setenv("LLM_OUTPUT_USD_PER_1M", "10")
     monkeypatch.setenv("LLM_BASE_URL", "https://chat.example/v1")
+    monkeypatch.setenv("LANGFUSE_ENABLED", "true")
+    monkeypatch.delenv("LANGFUSE_CAPTURE_MODEL_CONTENT", raising=False)
+    if capture_model_content:
+        monkeypatch.setenv("LANGFUSE_CAPTURE_MODEL_CONTENT", "true")
     config = llm.config_from_env()
     assert config.model == "custom-structured-model"
     assert config.prices == {"custom-structured-model": (1.25, 10.0)}
     for field in ("cited_clauses", "missing_documents", "fraud_indicators"):
         assert "uniqueItems" not in llm.ASSESS_SCHEMA["schema"]["properties"][field]
+
+    sent_messages = []
+    reply = json.dumps({
+        "decision": "COVERED", "primary_clause": "MOTOR-2.1",
+        "cited_clauses": ["MOTOR-2.1"], "missing_documents": [],
+        "fraud_indicators": [], "exclusion_evidence": None,
+        "rationale": "Accidental damage is covered.",
+    })
 
     def provider(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == "https://chat.example/v1/chat/completions"
@@ -69,14 +85,10 @@ def test_env_selected_chat_model_uses_the_structured_openai_request(monkeypatch)
         body = json.loads(request.content)
         assert body["model"] == config.model
         assert body["response_format"] == {"type": "json_schema", "json_schema": llm.ASSESS_SCHEMA}
+        sent_messages.extend(body["messages"])
         return httpx.Response(200, json={
             "choices": [{
-                "message": {"role": "assistant", "content": json.dumps({
-                    "decision": "COVERED", "primary_clause": "MOTOR-2.1",
-                    "cited_clauses": ["MOTOR-2.1"], "missing_documents": [],
-                    "fraud_indicators": [], "exclusion_evidence": None,
-                    "rationale": "Accidental damage is covered.",
-                })},
+                "message": {"role": "assistant", "content": reply},
                 "finish_reason": "stop",
             }],
             "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20},
@@ -84,7 +96,8 @@ def test_env_selected_chat_model_uses_the_structured_openai_request(monkeypatch)
 
     exporter = InMemorySpanExporter()
     trace_client = Langfuse(
-        public_key="pk-lf-model-export-test", secret_key="sk-lf-model-export-test",
+        public_key=f"pk-lf-model-export-test-{capture_model_content}",
+        secret_key="sk-lf-model-export-test",
         base_url="http://localhost:3000", span_exporter=exporter, tracing_enabled=True,
     )
     monkeypatch.setattr(observability, "_configured_client", lambda: trace_client)
@@ -130,8 +143,16 @@ def test_env_selected_chat_model_uses_the_structured_openai_request(monkeypatch)
     assert json.loads(generation.attributes["langfuse.observation.cost_details"]) == {
         "total": usage["cost_usd"],
     }
-    assert json.loads(generation.attributes["langfuse.observation.input"]) == {"model": config.model}
-    assert json.loads(generation.attributes["langfuse.observation.output"]) == {"status": "completed"}
+    traced_input = json.loads(generation.attributes["langfuse.observation.input"])
+    traced_output = json.loads(generation.attributes["langfuse.observation.output"])
+    private_spans = (assessment_span, root)
+    if capture_model_content:
+        assert traced_input == sent_messages
+        assert traced_output == {"role": "assistant", "content": reply}
+    else:
+        assert traced_input == {"model": config.model}
+        assert traced_output == {"status": "completed"}
+        private_spans = (*private_spans, generation)
     assert all("trace privacy canary" not in str(span.attributes)
                and "Accidental damage is covered." not in str(span.attributes)
-               for span in (generation, assessment_span, root))
+               for span in private_spans)
